@@ -208,6 +208,8 @@ export interface AudioManifest {
   sceneNarrationUrls: Record<string, string | null>;
   /** Optional authentic human voice / interview clips keyed by FilmScene.voiceClipId */
   voiceClipUrls: Record<string, string | null>;
+  /** Label for the AI narrator shown in the audio panel */
+  narratorVoiceName?: string;
   /** Background music gain multiplier while narration or speech plays */
   narrationDuckFactor: number;
   initialVolume: number;

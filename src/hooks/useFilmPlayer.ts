@@ -26,7 +26,7 @@ const INITIAL_SPEECH_SNAPSHOT: SpeechProgressSnapshot = {
   currentTimeSec: null,
   durationSec: null,
   activeLineIndex: null,
-  engineMode: 'gemini',
+  engineMode: 'ai',
   errorMessage: null,
 };
 
@@ -120,8 +120,7 @@ export function useFilmPlayer({
       const img = new Image();
       img.src = url;
     });
-    void audioEngine.checkServerTtsHealth();
-    audioEngine.prepareAllBatches(scenes);
+    audioEngine.prepareAllNarration(scenes);
   }, [scenes]);
 
   // Configure continuous instrumental + narration audio mixer
@@ -354,6 +353,22 @@ export function useFilmPlayer({
     setIsPaused(false);
     setPhase('playing');
   }, [scenes]);
+
+  const retryAudio = useCallback(() => {
+    audioEngine.unlockAudioContext();
+    setIsSoundOn(true);
+    const ratio =
+      phase === 'playing' && currentScene.durationSec > 0
+        ? Math.max(0, Math.min(0.95, sceneElapsedSec / currentScene.durationSec))
+        : 0;
+    void audioEngine.retryAudioPlayback(
+      phase === 'premiere' ? 'opening' : currentScene.mood,
+      phase === 'premiere' ? undefined : currentScene.id,
+      phase === 'premiere' ? undefined : currentScene.scriptLines,
+      phase === 'premiere' ? undefined : currentScene.voiceClipId,
+      ratio
+    );
+  }, [phase, currentScene, sceneElapsedSec]);
 
   const previewOpeningAudio = useCallback(async () => {
     audioEngine.unlockAudioContext();
@@ -640,6 +655,8 @@ export function useFilmPlayer({
     activeScriptLine,
     isPaused,
     isSoundOn,
+    audioError: speechSnapshot.errorMessage,
+    isNarrationLoading: speechSnapshot.isLoading,
     musicVolume,
     setMusicVolume,
     showCaptions,
@@ -658,6 +675,7 @@ export function useFilmPlayer({
     toggleReducedMotion: () => setReducedMotion((r) => !r),
     startFilm,
     previewOpeningAudio,
+    retryAudio,
     toggleSound,
     togglePause,
     restartFilm,
