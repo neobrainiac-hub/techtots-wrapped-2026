@@ -1,0 +1,6 @@
+{
+  "name": "TechTots Wrapped 2026",
+  "description": "Sparking Curiosity, Building the Future. An interactive year-in-review experience documenting TechTots across 2026.",
+  "requestFramePermissions": [],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}
