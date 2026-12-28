@@ -5,6 +5,7 @@ import type {
   FilmScene,
 } from '../types/wrapped';
 import { brandAssets, documentaryAudio, documentaryMedia } from './mediaManifest';
+import { narrationLinesByScene } from './narrationScripts';
 
 /**
  * TECHTOTS WRAPPED 2026 — NARRATED CINEMATIC SCREENPLAY & TIMELINE
@@ -29,7 +30,7 @@ const RAW_SCENES: RawFilmScene[] = [
     chapterTitle: 'The Year We Made',
     sceneLabel: 'This Was Our 2026',
     kind: 'c1-idea',
-    durationSec: 20,
+    durationSec: 24,
     surfaceTheme: 'dark',
     canvasColor: '#050B1F',
     accentColor: '#2F6BFF',
@@ -69,7 +70,7 @@ const RAW_SCENES: RawFilmScene[] = [
     chapterTitle: 'The Year We Made',
     sceneLabel: 'Year in One Frame',
     kind: 'c1-snapshot',
-    durationSec: 10,
+    durationSec: 11,
     surfaceTheme: 'dark',
     canvasColor: '#071232',
     accentColor: '#A9C4FF',
@@ -103,7 +104,7 @@ const RAW_SCENES: RawFilmScene[] = [
     kind: 'c2-programme',
     refId: 'easter',
     voiceClipId: 'clip-easter',
-    durationSec: 18,
+    durationSec: 19,
     surfaceTheme: 'light',
     canvasColor: '#FFF5EA',
     accentColor: '#E0432D',
@@ -139,7 +140,7 @@ const RAW_SCENES: RawFilmScene[] = [
     kind: 'c2-programme',
     refId: 'techverse',
     voiceClipId: 'clip-techverse',
-    durationSec: 16,
+    durationSec: 18,
     surfaceTheme: 'dark',
     canvasColor: '#0D261F',
     accentColor: '#C9F26B',
@@ -175,7 +176,7 @@ const RAW_SCENES: RawFilmScene[] = [
     kind: 'c2-programme',
     refId: 'frostforge',
     voiceClipId: 'clip-frostforge',
-    durationSec: 18,
+    durationSec: 22,
     surfaceTheme: 'light',
     canvasColor: '#EAF2FF',
     accentColor: '#1D5BFF',
@@ -213,7 +214,7 @@ const RAW_SCENES: RawFilmScene[] = [
     chapterTitle: 'The Year in Numbers',
     sceneLabel: '03 Major Programmes',
     kind: 'c3-stat-single',
-    durationSec: 7,
+    durationSec: 8,
     surfaceTheme: 'dark',
     canvasColor: '#1A45C6',
     accentColor: '#FFD166',
@@ -235,7 +236,7 @@ const RAW_SCENES: RawFilmScene[] = [
     chapterTitle: 'The Year in Numbers',
     sceneLabel: '15 Programme Days',
     kind: 'c3-stat-days',
-    durationSec: 8,
+    durationSec: 9,
     surfaceTheme: 'dark',
     canvasColor: '#111116',
     accentColor: '#FFD166',
@@ -257,7 +258,7 @@ const RAW_SCENES: RawFilmScene[] = [
     chapterTitle: 'The Year in Numbers',
     sceneLabel: 'Programme Participation',
     kind: 'c3-stat-split',
-    durationSec: 9.5,
+    durationSec: 10,
     surfaceTheme: 'light',
     canvasColor: '#F6F2E9',
     accentColor: '#E0432D',
@@ -279,7 +280,7 @@ const RAW_SCENES: RawFilmScene[] = [
     chapterTitle: 'The Year in Numbers',
     sceneLabel: '65+ Community Reach',
     kind: 'c3-stat-community',
-    durationSec: 7.5,
+    durationSec: 7,
     surfaceTheme: 'dark',
     canvasColor: '#B92F22',
     accentColor: '#FFD166',
@@ -327,7 +328,7 @@ const RAW_SCENES: RawFilmScene[] = [
     chapterTitle: 'The People Behind the Progress',
     sceneLabel: 'Three People. One Vision.',
     kind: 'c4-opening',
-    durationSec: 11,
+    durationSec: 7,
     surfaceTheme: 'dark',
     canvasColor: '#090B12',
     accentColor: '#A9C4FF',
@@ -356,7 +357,7 @@ const RAW_SCENES: RawFilmScene[] = [
     sceneLabel: 'Martha',
     kind: 'c4-member',
     refId: 'member-martha',
-    durationSec: 15,
+    durationSec: 17,
     surfaceTheme: 'dark',
     canvasColor: '#151015',
     accentColor: '#E8B89A',
@@ -391,7 +392,7 @@ const RAW_SCENES: RawFilmScene[] = [
     sceneLabel: 'Temple',
     kind: 'c4-member',
     refId: 'member-temple',
-    durationSec: 11.5,
+    durationSec: 16,
     surfaceTheme: 'dark',
     canvasColor: '#0A1329',
     accentColor: '#6EA3FF',
@@ -420,7 +421,7 @@ const RAW_SCENES: RawFilmScene[] = [
     sceneLabel: 'Trinity',
     kind: 'c4-member',
     refId: 'member-trinity',
-    durationSec: 11.5,
+    durationSec: 15,
     surfaceTheme: 'dark',
     canvasColor: '#0A1B1D',
     accentColor: '#8CE2CF',
@@ -449,7 +450,7 @@ const RAW_SCENES: RawFilmScene[] = [
     sceneLabel: 'Three People. One Vision. A Year of Impact.',
     kind: 'c4-collective',
     voiceClipId: 'clip-team',
-    durationSec: 12,
+    durationSec: 13,
     surfaceTheme: 'dark',
     canvasColor: '#090B12',
     accentColor: '#A9C4FF',
@@ -482,7 +483,7 @@ const RAW_SCENES: RawFilmScene[] = [
     sceneLabel: 'Mentor of the Year',
     kind: 'c5-award',
     refId: 'award-mentor',
-    durationSec: 10.5,
+    durationSec: 11,
     surfaceTheme: 'dark',
     canvasColor: '#120E0A',
     accentColor: '#E2B96F',
@@ -511,7 +512,7 @@ const RAW_SCENES: RawFilmScene[] = [
     sceneLabel: 'Heart of TechTots',
     kind: 'c5-award',
     refId: 'award-heart',
-    durationSec: 10.5,
+    durationSec: 14,
     surfaceTheme: 'dark',
     canvasColor: '#15100B',
     accentColor: '#E2B96F',
@@ -544,7 +545,7 @@ const RAW_SCENES: RawFilmScene[] = [
     sceneLabel: 'The Work Behind It',
     kind: 'c6-behind',
     voiceClipId: 'clip-beyond',
-    durationSec: 10,
+    durationSec: 11,
     surfaceTheme: 'dark',
     canvasColor: '#0A0F1E',
     accentColor: '#9BB8FF',
@@ -566,7 +567,7 @@ const RAW_SCENES: RawFilmScene[] = [
     chapterTitle: 'Beyond What People Saw',
     sceneLabel: 'TechTotsGen · Live Initiative',
     kind: 'c6-techtotsgen',
-    durationSec: 11.5,
+    durationSec: 12,
     surfaceTheme: 'dark',
     canvasColor: '#0A0F1E',
     accentColor: '#2F6BFF',
@@ -592,7 +593,7 @@ const RAW_SCENES: RawFilmScene[] = [
     chapterTitle: 'The Honest Recap',
     sceneLabel: 'The Biggest Achievement',
     kind: 'c7-achievement',
-    durationSec: 8.5,
+    durationSec: 9,
     surfaceTheme: 'light',
     canvasColor: '#F3EFE7',
     accentColor: '#14532D',
@@ -614,7 +615,7 @@ const RAW_SCENES: RawFilmScene[] = [
     chapterTitle: 'The Honest Recap',
     sceneLabel: 'The Challenge & The Lesson',
     kind: 'c7-challenge',
-    durationSec: 12.5,
+    durationSec: 7,
     surfaceTheme: 'light',
     canvasColor: '#F3EFE7',
     accentColor: '#9A3412',
@@ -646,7 +647,7 @@ const RAW_SCENES: RawFilmScene[] = [
     chapterTitle: '2027: The Expansion',
     sceneLabel: 'Physical & Digital Expansion',
     kind: 'c8-expansion',
-    durationSec: 16.5,
+    durationSec: 10,
     surfaceTheme: 'dark',
     canvasColor: '#07111C',
     accentColor: '#C9F26B',
@@ -680,7 +681,7 @@ const RAW_SCENES: RawFilmScene[] = [
     chapterTitle: '2027: The Expansion',
     sceneLabel: 'See You in 2027',
     kind: 'c8-closing',
-    durationSec: 15,
+    durationSec: 13,
     surfaceTheme: 'dark',
     canvasColor: '#050B1F',
     accentColor: '#2F6BFF',
@@ -709,17 +710,76 @@ const RAW_SCENES: RawFilmScene[] = [
   },
 ];
 
+/** Hard runtime ceiling for the complete film (4 minutes). */
+const TARGET_RUNTIME_SEC = 239.8;
+/** Breathing room after each narration clip for visual pay-off and transitions. */
+const BASE_TAIL_SEC = 1.3;
+const MIN_TAIL_SEC = 0.45;
+
+function distributeLines(sceneId: string, speechDurationSec: number) {
+  const sources = narrationLinesByScene[sceneId] ?? [];
+  const lines = sources.length ? sources : [{ id: `${sceneId}-line`, text: '' }];
+  const gap = lines.length > 1 ? 0.08 : 0;
+  const weights = lines.map((l) => Math.max(12, l.text.length) + 8);
+  const totalWeight = weights.reduce((acc, w) => acc + w, 0);
+  const available = Math.max(0.4, speechDurationSec - gap * (lines.length - 1));
+  let cursor = 0.02;
+  return lines.map((line, index) => {
+    const dur = (available * weights[index]) / totalWeight;
+    const start = cursor;
+    const end = Math.min(speechDurationSec, start + dur);
+    cursor = end + gap;
+    return {
+      id: line.id,
+      text: line.text,
+      startOffsetSec: start,
+      endOffsetSec: end,
+    };
+  });
+}
+
 function compileTimeline(rawScenes: RawFilmScene[]): {
   scenes: FilmScene[];
   chapters: FilmChapterSummary[];
   totalDurationSec: number;
 } {
+  const durations = documentaryAudio.sceneNarrationDurationsSec ?? {};
+  const speeds = documentaryAudio.sceneNarrationSpeeds ?? {};
+
+  const prepared = rawScenes.map((scene) => {
+    const fallbackSpeech = Math.max(
+      2,
+      scene.scriptLines.reduce((max, l) => Math.max(max, l.endOffsetSec), 0)
+    );
+    const rawDurationSec = durations[scene.id] ?? fallbackSpeech;
+    const speed = speeds[scene.id] ?? 1;
+    return { scene, speechDurationSec: rawDurationSec / speed };
+  });
+
+  const speechTotal = prepared.reduce((acc, p) => acc + p.speechDurationSec, 0);
+  let tailSec = BASE_TAIL_SEC;
+  if (speechTotal + tailSec * prepared.length > TARGET_RUNTIME_SEC) {
+    tailSec = Math.max(MIN_TAIL_SEC, (TARGET_RUNTIME_SEC - speechTotal) / prepared.length);
+  }
+
+  const durationsSec = prepared.map((p) => p.speechDurationSec + tailSec);
+  const baseTotal = durationsSec.reduce((acc, d) => acc + d, 0);
+  // Let the closing frame breathe with music until the exact 4-minute finish.
+  durationsSec[durationsSec.length - 1] += Math.max(0, TARGET_RUNTIME_SEC - baseTotal);
+
   let cursor = 0;
-  const scenes: FilmScene[] = rawScenes.map((scene) => {
+  const scenes: FilmScene[] = prepared.map((p, index) => {
+    const durationSec = durationsSec[index];
     const startSec = cursor;
-    const endSec = cursor + scene.durationSec;
+    const endSec = cursor + durationSec;
     cursor = endSec;
-    return { ...scene, startSec, endSec };
+    return {
+      ...p.scene,
+      durationSec,
+      startSec,
+      endSec,
+      scriptLines: distributeLines(p.scene.id, p.speechDurationSec),
+    };
   });
 
   const chapterMap = new Map<ChapterId, FilmChapterSummary>();

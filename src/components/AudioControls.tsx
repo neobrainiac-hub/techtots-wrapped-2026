@@ -62,10 +62,12 @@ export function AudioControls({
           <div className="flex items-center justify-between gap-4">
             <div>
               <p className="text-sm font-medium text-[#F8FAFF]">
-                {status.scoreMode === 'custom' ? 'Custom soundtrack' : 'Electronic groove engine'}
+                {status.scoreMode === 'custom' ? 'AI instrumental soundtrack' : 'Instrumental groove engine'}
               </p>
               <p className="mt-0.5 text-xs text-[#A9C4FF]/72">
-                {status.character} · {status.bpm} BPM
+                {status.scoreMode === 'custom'
+                  ? 'Original score · no vocals'
+                  : `${status.character} · ${status.bpm} BPM`}
               </p>
             </div>
             <button

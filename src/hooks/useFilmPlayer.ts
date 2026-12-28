@@ -6,6 +6,7 @@ import type {
   FilmChapterSummary,
   FilmScene,
   MediaSlot,
+  SfxCueType,
   TimedScriptLine,
 } from '../types/wrapped';
 
@@ -26,9 +27,26 @@ const INITIAL_SPEECH_SNAPSHOT: SpeechProgressSnapshot = {
   currentTimeSec: null,
   durationSec: null,
   activeLineIndex: null,
-  engineMode: 'gemini',
+  engineMode: 'ai',
   errorMessage: null,
 };
+
+function cueForScene(scene: FilmScene, lineIndex: number, total: number): SfxCueType {
+  if (
+    scene.kind === 'c3-stat-single' ||
+    scene.kind === 'c3-stat-days' ||
+    scene.kind === 'c3-stat-split' ||
+    scene.kind === 'c3-stat-community'
+  ) {
+    return 'chime';
+  }
+  if (scene.kind === 'c5-award') {
+    return lineIndex === total - 1 ? 'sparkle' : 'pop';
+  }
+  if (scene.kind === 'c8-closing' || scene.kind === 'c8-expansion') return 'chime';
+  if (scene.kind === 'c1-idea' && lineIndex === total - 1) return 'impact';
+  return lineIndex === 0 ? 'pop' : 'tick';
+}
 
 function resolveSpokenScriptLine(
   lines: TimedScriptLine[],
@@ -112,6 +130,9 @@ export function useFilmPlayer({
   const pendingSeekRatioRef = useRef<number>(0);
   const speechDoneHoldUntilRef = useRef<number>(0);
   const wasSpeakingAtHoldRef = useRef<boolean>(false);
+  const firedCuesRef = useRef<Set<string>>(new Set());
+  const filmTimeRef = useRef<number>(0);
+  filmTimeRef.current = filmTimeSec;
 
   // Preload documentary photographs & synthesize all 8 chapters in 5 sequential batches
   useEffect(() => {
@@ -120,8 +141,7 @@ export function useFilmPlayer({
       const img = new Image();
       img.src = url;
     });
-    void audioEngine.checkServerTtsHealth();
-    audioEngine.prepareAllBatches(scenes);
+    audioEngine.prepareAllNarration(scenes);
   }, [scenes]);
 
   // Configure continuous instrumental + narration audio mixer
@@ -153,6 +173,9 @@ export function useFilmPlayer({
 
   const isSoundOnRef = useRef(isSoundOn);
   isSoundOnRef.current = isSoundOn;
+
+  const isPausedRef = useRef(isPaused);
+  isPausedRef.current = isPaused;
 
   const activeChapter = useMemo(() => {
     return chapters.find((c) => c.id === currentScene.chapterId) ?? chapters[0];
@@ -210,6 +233,18 @@ export function useFilmPlayer({
       if (now - lastSnapSyncMs >= 75) {
         lastSnapSyncMs = now;
         setSpeechSnapshot(snap);
+      }
+
+      // Fire a subtle cue each time a narration beat begins on screen.
+      const elapsedNow = Math.max(0, filmTimeRef.current - scene.startSec);
+      for (let i = 0; i < scene.scriptLines.length; i += 1) {
+        const line = scene.scriptLines[i];
+        if (elapsedNow >= line.startOffsetSec && !firedCuesRef.current.has(line.id)) {
+          firedCuesRef.current.add(line.id);
+          if (isSoundOnRef.current && !isPausedRef.current) {
+            audioEngine.triggerCue(cueForScene(scene, i, scene.scriptLines.length));
+          }
+        }
       }
 
       setFilmTimeSec((prev) => {
@@ -273,6 +308,7 @@ export function useFilmPlayer({
 
     const ratio = pendingSeekRatioRef.current;
     pendingSeekRatioRef.current = 0;
+    firedCuesRef.current = new Set();
 
     void audioEngine.playSceneAudio(
       currentScene.mood,
@@ -354,6 +390,22 @@ export function useFilmPlayer({
     setIsPaused(false);
     setPhase('playing');
   }, [scenes]);
+
+  const retryAudio = useCallback(() => {
+    audioEngine.unlockAudioContext();
+    setIsSoundOn(true);
+    const ratio =
+      phase === 'playing' && currentScene.durationSec > 0
+        ? Math.max(0, Math.min(0.95, sceneElapsedSec / currentScene.durationSec))
+        : 0;
+    void audioEngine.retryAudioPlayback(
+      phase === 'premiere' ? 'opening' : currentScene.mood,
+      phase === 'premiere' ? undefined : currentScene.id,
+      phase === 'premiere' ? undefined : currentScene.scriptLines,
+      phase === 'premiere' ? undefined : currentScene.voiceClipId,
+      ratio
+    );
+  }, [phase, currentScene, sceneElapsedSec]);
 
   const previewOpeningAudio = useCallback(async () => {
     audioEngine.unlockAudioContext();
@@ -640,6 +692,8 @@ export function useFilmPlayer({
     activeScriptLine,
     isPaused,
     isSoundOn,
+    audioError: speechSnapshot.errorMessage,
+    isNarrationLoading: speechSnapshot.isLoading,
     musicVolume,
     setMusicVolume,
     showCaptions,
@@ -658,6 +712,7 @@ export function useFilmPlayer({
     toggleReducedMotion: () => setReducedMotion((r) => !r),
     startFilm,
     previewOpeningAudio,
+    retryAudio,
     toggleSound,
     togglePause,
     restartFilm,

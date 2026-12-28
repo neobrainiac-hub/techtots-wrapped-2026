@@ -2,24 +2,28 @@ import type {
   AudioManifest,
   DocumentaryMood,
   FilmScene,
+  SfxCueType,
   TimedScriptLine,
 } from '../types/wrapped';
 
 /**
- * TechTots Wrapped 2026 — Narrated Audio & Spotify Wrapped Groove Mixing Engine
+ * TechTots Wrapped 2026 — Narrated Audio & Score Mixing Engine
  * -----------------------------------------------------------------------------
- * 1. Background Music Layer: Uses `actScoreUrls[mood]` / `defaultScoreUrl` when supplied,
- *    or drives a built-in Spotify Wrapped electronic groove engine (kick, snare/clap,
- *    hi-hats, funky synth basslines, chord stabs, melodic plucks, risers, drops).
- * 2. Batched Neural TTS Layer: Synthesizes all 8 chapters in 5 disk-cached batch calls via
- *    `/api/tts/batch` + `/api/tts` with dual-model failover (`gemini-3.8-flash-lite-tts` ->
- *    `gemini-3.8-flash-tts`), routing through Web Audio GainNodes for cross-device ducking.
- * 3. Watchdog-Guarded SpeechSynthesis Fallback: Primed synchronously on Play click,
- *    uses a single locked English voice, guards Chrome's 15s timeout & cancel race, and
- *    keeps speaking through to Chapter 08 if cloud TTS quota is temporarily unavailable.
+ * 1. Narration layer: plays AI-generated narrator MP3 clips (stored under
+ *    `/assets/audio/narration`) through Web Audio so captions follow real
+ *    playback time. Clips are fetched once and cached; a clip is never
+ *    regenerated at runtime. If a clip cannot be loaded the engine reports the
+ *    failure (no silent fallback to captions or a synthetic voice).
+ * 2. Score layer: plays the AI-generated instrumental track when a mood has a
+ *    `actScoreUrls` entry, and otherwise drives the built-in Spotify-Wrapped
+ *    style electronic groove engine (funky basslines, punchy percussion, synth
+ *    hooks — purely instrumental). Switching tracks crossfades.
+ * 3. Mixing: narration and music meet on separate gain buses under one master
+ *    gain. Music smoothly ducks while narration loads or speaks and rises again
+ *    during visual-only passages. Master gain follows the volume control.
  */
 
-export type TtsEngineMode = 'gemini' | 'custom' | 'browser-fallback' | 'unavailable';
+export type TtsEngineMode = 'ai' | 'unavailable';
 
 export interface SpeechProgressSnapshot {
   sceneId: string | null;
@@ -206,62 +210,42 @@ const PROFILES: Record<DocumentaryMood, GrooveProfile> = {
   },
 };
 
+const SCORE_FADE_SEC = 1.1;
+const DUCK_ATTACK_SEC = 0.22;
+const DUCK_RELEASE_SEC = 0.45;
+const NARRATION_LEAD_IN_SEC = 0.35;
+
 function midiToFreq(midi: number): number {
   return 440 * Math.pow(2, (midi - 69) / 12);
 }
 
-function buildNarrationPromptText(lines: TimedScriptLine[]): string {
-  return lines
-    .map((line) => line.text.trim())
-    .filter(Boolean)
-    .join(' ');
-}
-
-function pickConsistentEnglishVoice(): SpeechSynthesisVoice | null {
-  if (typeof window === 'undefined' || !('speechSynthesis' in window)) return null;
-  const voices = window.speechSynthesis.getVoices();
-  if (!voices.length) return null;
-
-  const preferredOrder = [
-    'Google US English',
-    'Google UK English Male',
-    'Google UK English Female',
-    'Microsoft Aria Online (Natural)',
-    'Microsoft Guy Online (Natural)',
-    'Samantha',
-    'Daniel',
-    'Karen',
-  ];
-
-  for (const name of preferredOrder) {
-    const found = voices.find((v) => v.name.includes(name) && v.lang.startsWith('en'));
-    if (found) return found;
-  }
-
-  return voices.find((v) => v.lang.startsWith('en')) ?? voices[0] ?? null;
+interface ScorePlayer {
+  url: string;
+  el: HTMLAudioElement;
+  gain: GainNode;
+  stopTimer: number | null;
 }
 
 class NarratedWrappedAudioEngine {
   private ctx: AudioContext | null = null;
   private masterGain: GainNode | null = null;
-  private musicBus: GainNode | null = null;
+  private musicGain: GainNode | null = null;
   private speechGain: GainNode | null = null;
+  private sfxGain: GainNode | null = null;
   private noiseBuffer: AudioBuffer | null = null;
 
+  // Built-in groove engine state
   private schedulerTimer: number | null = null;
   private nextStepTime = 0;
   private stepIndex = 0;
 
-  private scoreAudio: HTMLAudioElement | null = null;
-  private currentScoreSrc: string | null = null;
+  // AI score playback state
+  private scorePlayers = new Map<string, ScorePlayer>();
+  private activeScoreUrl: string | null = null;
 
-  // TTS buffers, batch queue, and runtime state
-  private rawWavCache = new Map<string, ArrayBuffer>();
-  private decodedSpeechCache = new Map<string, AudioBuffer>();
-  private inFlightFetch = new Map<string, Promise<ArrayBuffer | null>>();
-  private batchPromiseBySceneId = new Map<string, Promise<boolean>>();
-  private warmupStarted = false;
-
+  // Narration state
+  private narrationBuffers = new Map<string, AudioBuffer>();
+  private narrationRequests = new Map<string, Promise<AudioBuffer | null>>();
   private currentSpeechSource: AudioBufferSourceNode | null = null;
   private activeSpeechBuffer: AudioBuffer | null = null;
   private activeSceneId: string | null = null;
@@ -270,238 +254,51 @@ class NarratedWrappedAudioEngine {
   private speechDurationSec = 0;
   private loadingSceneId: string | null = null;
   private completedSceneId: string | null = null;
-
-  // Browser speechSynthesis fallback state & Chrome timers
-  private fallbackLines: TimedScriptLine[] = [];
-  private fallbackLineIdx: number | null = null;
-  private fallbackVoice: SpeechSynthesisVoice | null = null;
-  private fallbackSpeaking = false;
-  private fallbackActiveEpoch = 0;
-  private fallbackTimerId: number | null = null;
-  private fallbackWatchdogId: number | null = null;
-  private fallbackKeepaliveId: number | null = null;
-  private voicesListenerRegistered = false;
-  private speechSynthPrimed = false;
-
   private playbackEpoch = 0;
-  private ttsEngineMode: TtsEngineMode = 'gemini';
-  private lastTtsError: string | null = null;
 
   private manifest: AudioManifest | null = null;
   private currentMood: DocumentaryMood = 'opening';
   private enabled = false;
   private paused = false;
-  private volume = 0.44;
+  private volume = 0.8;
+  private lastError: string | null = null;
+  private cueCount = 0;
+  private lastCue: SfxCueType | null = null;
 
   configure(manifest: AudioManifest, volume?: number) {
     this.manifest = manifest;
     if (typeof volume === 'number') {
       this.volume = Math.max(0, Math.min(1, volume));
     }
-    this.registerVoicesListener();
-    this.applyVolume();
-  }
-
-  private registerVoicesListener() {
-    if (
-      this.voicesListenerRegistered ||
-      typeof window === 'undefined' ||
-      !('speechSynthesis' in window)
-    ) {
-      return;
-    }
-    this.voicesListenerRegistered = true;
-    const refreshVoice = () => {
-      if (!this.fallbackVoice) {
-        this.fallbackVoice = pickConsistentEnglishVoice();
-      }
-    };
-    refreshVoice();
-    try {
-      window.speechSynthesis.addEventListener('voiceschanged', refreshVoice);
-    } catch {
-      // Safari legacy browser fallback
-    }
-  }
-
-  async checkServerTtsHealth(): Promise<void> {
-    try {
-      const res = await fetch('/api/tts/health');
-      if (!res.ok) return;
-      const data = (await res.json()) as { configured?: boolean };
-      if (data.configured === false) {
-        this.lastTtsError =
-          'GEMINI_API_KEY is not configured in Settings > Secrets. Browser speech fallback will be used.';
-        this.ttsEngineMode = 'browser-fallback';
-      }
-    } catch {
-      // Ignore early boot error
-    }
-  }
-
-  /**
-   * Groups all 23 scenes into 5 clean batches so the ENTIRE 8-chapter documentary
-   * synthesizes in at most 5 Gemini TTS requests total and persists to server disk cache.
-   */
-  prepareAllBatches(scenes: FilmScene[]) {
-    if (this.warmupStarted || scenes.length === 0) return;
-    this.warmupStarted = true;
-
-    const chunks: FilmScene[][] = [];
-    const batchSize = 5;
-    for (let i = 0; i < scenes.length; i += batchSize) {
-      chunks.push(scenes.slice(i, i + batchSize));
-    }
-
-    let chain: Promise<void> = Promise.resolve();
-    let uncachedCount = 0;
-
-    chunks.forEach((group) => {
-      const items = group
-        .map((s) => ({
-          sceneId: s.id,
-          text: buildNarrationPromptText(s.scriptLines),
-        }))
-        .filter((it) => it.text.length > 0);
-
-      if (items.length === 0) return;
-
-      let resolveBatch!: (ok: boolean) => void;
-      const batchPromise = new Promise<boolean>((resolve) => {
-        resolveBatch = resolve;
-      });
-      items.forEach((it) => this.batchPromiseBySceneId.set(it.sceneId, batchPromise));
-
-      chain = chain.then(async () => {
-        if (uncachedCount >= 2) {
-          await new Promise((resolve) => window.setTimeout(resolve, 21000));
-        }
-        const controller = new AbortController();
-        const timeoutId = window.setTimeout(() => controller.abort(), 48000);
-        try {
-          const res = await fetch('/api/tts/batch', {
-            method: 'POST',
-            headers: { 'Content-Type': 'application/json' },
-            body: JSON.stringify({ items }),
-            signal: controller.signal,
-          });
-          if (!res.ok) {
-            try {
-              const payload = (await res.json()) as { error?: string };
-              if (payload?.error) this.lastTtsError = payload.error;
-            } catch {
-              // noop
-            }
-            uncachedCount += 1;
-            resolveBatch(false);
-            return;
-          }
-          const data = (await res.json()) as { cached?: boolean };
-          if (!data?.cached) {
-            uncachedCount += 1;
-          }
-          resolveBatch(true);
-        } catch {
-          resolveBatch(false);
-        } finally {
-          window.clearTimeout(timeoutId);
-        }
-      });
-    });
-  }
-
-  getSpeechSnapshot(sceneId?: string): SpeechProgressSnapshot {
-    const matchesScene = !sceneId || this.activeSceneId === sceneId;
-    const isSpeakingBuffer =
-      Boolean(this.currentSpeechSource) && this.enabled && !this.paused && matchesScene;
-    const isSpeakingFallback =
-      this.fallbackSpeaking && this.enabled && !this.paused && matchesScene;
-    const isSpeaking = isSpeakingBuffer || isSpeakingFallback;
-
-    let currentTimeSec: number | null = null;
-    if (isSpeakingBuffer && this.ctx && this.speechDurationSec > 0) {
-      currentTimeSec = Math.max(
-        0,
-        Math.min(this.speechDurationSec, this.ctx.currentTime - this.speechStartCtxTime)
-      );
-    }
-
-    return {
-      sceneId: this.activeSceneId,
-      isSpeaking,
-      isLoading: Boolean(this.loadingSceneId && (!sceneId || this.loadingSceneId === sceneId)),
-      isCompleted: Boolean(sceneId && this.completedSceneId === sceneId),
-      currentTimeSec,
-      durationSec: isSpeakingBuffer ? this.speechDurationSec : null,
-      activeLineIndex: isSpeakingFallback ? this.fallbackLineIdx : null,
-      engineMode: this.ttsEngineMode,
-      errorMessage: this.lastTtsError,
-    };
-  }
-
-  getSourceStatus(
-    mood: DocumentaryMood,
-    sceneId?: string,
-    voiceClipId?: string
-  ): AudioSourceStatus {
-    const customScore = this.manifest?.actScoreUrls[mood] ?? this.manifest?.defaultScoreUrl ?? null;
-    const customNarration = sceneId ? (this.manifest?.sceneNarrationUrls[sceneId] ?? null) : null;
-    const voiceClip = voiceClipId ? (this.manifest?.voiceClipUrls[voiceClipId] ?? null) : null;
-    const profile = PROFILES[mood];
-    const snap = this.getSpeechSnapshot(sceneId);
-    const isSpeaking = snap.isSpeaking || snap.isLoading;
-
-    return {
-      scoreMode: customScore ? 'custom' : 'synth',
-      bpm: profile.bpm,
-      character: profile.character,
-      hasCustomSceneNarration: Boolean(customNarration),
-      hasVoiceClip: Boolean(voiceClip),
-      isSpeechPlaying: snap.isSpeaking,
-      isDucking: isSpeaking && this.enabled && !this.paused,
-      ttsEngineMode: this.ttsEngineMode,
-      ttsError: this.lastTtsError,
-      narratorVoiceName:
-        this.ttsEngineMode === 'browser-fallback'
-          ? (this.fallbackVoice?.name ?? 'Browser Speech')
-          : 'Zephyr (Gemini TTS)',
-    };
+    this.applyMasterGain();
   }
 
   setVolume(nextVolume: number) {
     this.volume = Math.max(0, Math.min(1, nextVolume));
-    this.applyVolume();
+    this.applyMasterGain();
   }
 
-  private isDuckingActive(): boolean {
-    const isSpeaking = Boolean(this.currentSpeechSource) || this.fallbackSpeaking;
-    const isLoading = Boolean(this.loadingSceneId);
-    return (isSpeaking || isLoading) && this.enabled && !this.paused;
+  private getDuckFactor(): number {
+    return this.manifest?.narrationDuckFactor ?? 0.34;
   }
 
-  private getEffectiveMusicVolume(): number {
-    const factor = this.isDuckingActive() ? (this.manifest?.narrationDuckFactor ?? 0.34) : 1;
-    return this.volume * factor;
+  private isNarrationActive(): boolean {
+    return Boolean(this.currentSpeechSource) || Boolean(this.loadingSceneId);
   }
 
-  private applyVolume() {
-    const effectiveMusic = this.getEffectiveMusicVolume();
-    if (this.scoreAudio) {
-      this.scoreAudio.volume = Math.max(0, Math.min(1, effectiveMusic * 0.85));
-    }
-    if (this.ctx) {
-      if (this.masterGain && this.enabled && !this.paused) {
-        this.masterGain.gain.setTargetAtTime(
-          Math.max(0.0001, effectiveMusic * 0.72),
-          this.ctx.currentTime,
-          0.14
-        );
-      }
-      if (this.speechGain && this.enabled && !this.paused) {
-        const voiceLevel = this.volume <= 0.01 ? 0.0001 : Math.min(1.0, this.volume * 1.45 + 0.14);
-        this.speechGain.gain.setTargetAtTime(voiceLevel, this.ctx.currentTime, 0.06);
-      }
-    }
+  private applyMasterGain() {
+    if (!this.ctx || !this.masterGain) return;
+    const target = this.enabled && !this.paused ? Math.max(0.0001, this.volume) : 0.0001;
+    this.masterGain.gain.setTargetAtTime(target, this.ctx.currentTime, 0.06);
+  }
+
+  /** Smoothly ducks music under narration and lifts it during visual-only passages. */
+  private updateDucking() {
+    if (!this.ctx || !this.musicGain) return;
+    const ducking = this.isNarrationActive() && this.enabled && !this.paused;
+    const target = ducking ? this.getDuckFactor() : 1;
+    const tau = ducking ? DUCK_ATTACK_SEC : DUCK_RELEASE_SEC;
+    this.musicGain.gain.setTargetAtTime(target, this.ctx.currentTime, tau);
   }
 
   private ensureContext(): AudioContext | null {
@@ -518,24 +315,21 @@ class NarratedWrappedAudioEngine {
     }
     if (!this.masterGain) {
       this.masterGain = this.ctx.createGain();
-      this.masterGain.gain.setValueAtTime(
-        this.enabled && !this.paused ? Math.max(0.0001, this.getEffectiveMusicVolume() * 0.72) : 0.0001,
-        this.ctx.currentTime
-      );
+      this.masterGain.gain.value =
+        this.enabled && !this.paused ? Math.max(0.0001, this.volume) : 0.0001;
       this.masterGain.connect(this.ctx.destination);
 
-      this.musicBus = this.ctx.createGain();
-      this.musicBus.gain.setValueAtTime(1, this.ctx.currentTime);
-      this.musicBus.connect(this.masterGain);
-    }
-    if (!this.speechGain) {
+      this.musicGain = this.ctx.createGain();
+      this.musicGain.gain.value = this.isNarrationActive() ? this.getDuckFactor() : 1;
+      this.musicGain.connect(this.masterGain);
+
       this.speechGain = this.ctx.createGain();
-      const voiceLevel =
-        this.enabled && !this.paused && this.volume > 0.01
-          ? Math.min(1.0, this.volume * 1.45 + 0.14)
-          : 0.0001;
-      this.speechGain.gain.setValueAtTime(voiceLevel, this.ctx.currentTime);
-      this.speechGain.connect(this.ctx.destination);
+      this.speechGain.gain.value = 1;
+      this.speechGain.connect(this.masterGain);
+
+      this.sfxGain = this.ctx.createGain();
+      this.sfxGain.gain.value = 0.85;
+      this.sfxGain.connect(this.masterGain);
     }
     if (!this.noiseBuffer) {
       const len = Math.floor(this.ctx.sampleRate * 0.35);
@@ -550,100 +344,336 @@ class NarratedWrappedAudioEngine {
   }
 
   /**
-   * Synchronously unlocks Web Audio & primes browser SpeechSynthesis inside the Play gesture
-   * so async audio and fallback speech both work seamlessly across all 8 chapters.
+   * Unlocks Web Audio inside the Play gesture so music and narration can start
+   * without being blocked by browser autoplay rules.
    */
   unlockAudioContext() {
-    this.ensureContext();
-    this.registerVoicesListener();
-    if (
-      !this.speechSynthPrimed &&
-      typeof window !== 'undefined' &&
-      'speechSynthesis' in window &&
-      typeof SpeechSynthesisUtterance !== 'undefined'
-    ) {
-      this.speechSynthPrimed = true;
-      try {
-        if (!this.fallbackVoice) {
-          this.fallbackVoice = pickConsistentEnglishVoice();
-        }
-        const prime = new SpeechSynthesisUtterance(' ');
-        prime.volume = 0;
-        prime.rate = 2;
-        window.speechSynthesis.speak(prime);
-      } catch {
-        // Ignore if synthesis restricted
-      }
+    const ctx = this.ensureContext();
+    if (ctx && ctx.state === 'suspended') {
+      void ctx.resume();
     }
   }
 
-  async setEnabled(
-    next: boolean,
+  getSpeechSnapshot(sceneId?: string): SpeechProgressSnapshot {
+    const matchesScene = !sceneId || this.activeSceneId === sceneId;
+    const isSpeaking = Boolean(this.currentSpeechSource) && this.enabled && !this.paused && matchesScene;
+
+    let currentTimeSec: number | null = null;
+    if (isSpeaking && this.ctx && this.speechDurationSec > 0) {
+      currentTimeSec = Math.max(
+        0,
+        Math.min(this.speechDurationSec, this.ctx.currentTime - this.speechStartCtxTime)
+      );
+    }
+
+    return {
+      sceneId: this.activeSceneId,
+      isSpeaking,
+      isLoading: Boolean(this.loadingSceneId && (!sceneId || this.loadingSceneId === sceneId)),
+      isCompleted: Boolean(sceneId && this.completedSceneId === sceneId),
+      currentTimeSec,
+      durationSec: isSpeaking ? this.speechDurationSec : null,
+      activeLineIndex: null,
+      engineMode: 'ai',
+      errorMessage: this.lastError,
+    };
+  }
+
+  getSourceStatus(
     mood: DocumentaryMood,
     sceneId?: string,
-    scriptLines?: TimedScriptLine[],
     voiceClipId?: string
-  ): Promise<boolean> {
-    this.enabled = next;
-    this.currentMood = mood;
-    if (!next) {
-      this.stopAllAudio();
-      return false;
-    }
-    this.ensureContext();
-    if (!this.paused) {
-      await this.playSceneAudio(mood, sceneId, scriptLines, voiceClipId, 'none');
-    }
-    return true;
+  ): AudioSourceStatus {
+    const scoreUrl = this.resolveScoreUrl(mood);
+    const narrationUrl = sceneId ? this.resolveNarrationUrl(sceneId, voiceClipId) : null;
+    const voiceClip = voiceClipId ? (this.manifest?.voiceClipUrls[voiceClipId] ?? null) : null;
+    const profile = PROFILES[mood];
+
+    return {
+      scoreMode: scoreUrl ? 'custom' : 'synth',
+      bpm: profile.bpm,
+      character: profile.character,
+      hasCustomSceneNarration: Boolean(narrationUrl),
+      hasVoiceClip: Boolean(voiceClip),
+      isSpeechPlaying: Boolean(this.currentSpeechSource) || Boolean(this.loadingSceneId),
+      isDucking: this.isNarrationActive() && this.enabled && !this.paused,
+      ttsEngineMode: 'ai',
+      ttsError: this.lastError,
+      narratorVoiceName: this.manifest?.narratorVoiceName ?? 'AI narrator',
+    };
   }
 
-  setPaused(paused: boolean) {
-    if (this.paused === paused) return;
-    this.paused = paused;
-    if (!this.enabled) return;
+  // ---------------------------------------------------------------------------
+  // Score layer
+  // ---------------------------------------------------------------------------
 
-    if (paused) {
-      this.scoreAudio?.pause();
-      this.stopGrooveLoop();
-      this.pauseSpeechOnly();
-      if (this.ctx && this.masterGain) {
-        this.masterGain.gain.setTargetAtTime(0.0001, this.ctx.currentTime, 0.08);
+  private resolveScoreUrl(mood: DocumentaryMood): string | null {
+    return this.manifest?.actScoreUrls[mood] ?? this.manifest?.defaultScoreUrl ?? null;
+  }
+
+  private getOrCreateScorePlayer(url: string): ScorePlayer | null {
+    const ctx = this.ensureContext();
+    if (!ctx || !this.musicGain) return null;
+    const existing = this.scorePlayers.get(url);
+    if (existing) return existing;
+
+    const el = new Audio(url);
+    el.loop = true;
+    el.preload = 'auto';
+    el.crossOrigin = 'anonymous';
+    const srcNode = ctx.createMediaElementSource(el);
+    const gain = ctx.createGain();
+    gain.gain.value = 0;
+    srcNode.connect(gain);
+    gain.connect(this.musicGain);
+
+    const player: ScorePlayer = { url, el, gain, stopTimer: null };
+    el.addEventListener('error', () => {
+      this.lastError = `Soundtrack audio could not be loaded (${url}).`;
+    });
+    this.scorePlayers.set(url, player);
+    return player;
+  }
+
+  private fadeOutScorePlayer(player: ScorePlayer) {
+    if (!this.ctx) return;
+    const now = this.ctx.currentTime;
+    player.gain.gain.cancelScheduledValues(now);
+    player.gain.gain.setValueAtTime(Math.max(0.0001, player.gain.gain.value), now);
+    player.gain.gain.linearRampToValueAtTime(0.0001, now + SCORE_FADE_SEC);
+    if (player.stopTimer !== null) window.clearTimeout(player.stopTimer);
+    player.stopTimer = window.setTimeout(() => {
+      player.stopTimer = null;
+      if (this.activeScoreUrl !== player.url) {
+        try {
+          player.el.pause();
+        } catch {
+          // ignore
+        }
       }
-    } else {
-      this.ensureContext();
-      this.resumeScoreAndGroove();
-      this.resumeSpeechOnly();
-      this.applyVolume();
+    }, SCORE_FADE_SEC * 1000 + 120);
+  }
+
+  private playScoreForMood(mood: DocumentaryMood) {
+    const ctx = this.ensureContext();
+    if (!ctx || !this.musicGain) return;
+    const url = this.resolveScoreUrl(mood);
+
+    if (!url) {
+      // No generated track for this section — use the built-in groove engine.
+      if (this.activeScoreUrl) {
+        const active = this.scorePlayers.get(this.activeScoreUrl);
+        if (active) this.fadeOutScorePlayer(active);
+        this.activeScoreUrl = null;
+      }
+      this.startGrooveLoop();
+      return;
+    }
+
+    this.stopGrooveLoop();
+
+    // Same track already playing — let it continue so the musical identity is seamless.
+    if (this.activeScoreUrl === url) {
+      const player = this.scorePlayers.get(url);
+      if (player) {
+        const now = ctx.currentTime;
+        player.gain.gain.cancelScheduledValues(now);
+        player.gain.gain.setTargetAtTime(1, now, 0.2);
+        if (player.el.paused) {
+          void player.el.play().catch(() => {
+            this.lastError =
+              'Audio was blocked by your browser. Tap to enable sound.';
+          });
+        }
+      }
+      return;
+    }
+
+    // Fade out any other track currently playing.
+    for (const player of this.scorePlayers.values()) {
+      if (player.url !== url) this.fadeOutScorePlayer(player);
+    }
+
+    const player = this.getOrCreateScorePlayer(url);
+    if (!player) return;
+
+    if (player.stopTimer !== null) {
+      window.clearTimeout(player.stopTimer);
+      player.stopTimer = null;
+    }
+
+    try {
+      player.el.currentTime = 0;
+    } catch {
+      // ignore seek failure on a not-yet-loaded element
+    }
+
+    const now = ctx.currentTime;
+    player.gain.gain.cancelScheduledValues(now);
+    player.gain.gain.setValueAtTime(0.0001, now);
+    player.gain.gain.linearRampToValueAtTime(1, now + SCORE_FADE_SEC);
+    this.activeScoreUrl = url;
+
+    const playResult = player.el.play();
+    if (playResult) {
+      void playResult.catch(() => {
+        this.lastError =
+          'Audio was blocked by your browser. Tap to enable sound.';
+      });
     }
   }
 
-  private pauseSpeechOnly() {
+  private pauseScores() {
+    this.scorePlayers.forEach((player) => {
+      try {
+        player.el.pause();
+      } catch {
+        // ignore
+      }
+    });
+  }
+
+  private resumeScores() {
+    if (this.activeScoreUrl) {
+      const player = this.scorePlayers.get(this.activeScoreUrl);
+      if (player) {
+        const playResult = player.el.play();
+        if (playResult) {
+          void playResult.catch(() => {
+            this.lastError =
+              'Audio was blocked by your browser. Tap to enable sound.';
+          });
+        }
+      }
+    }
+  }
+
+  // ---------------------------------------------------------------------------
+  // Narration layer
+  // ---------------------------------------------------------------------------
+
+  private resolveNarrationUrl(sceneId: string, voiceClipId?: string): string | null {
+    const sceneUrl = this.manifest?.sceneNarrationUrls[sceneId] ?? null;
+    if (sceneUrl) return sceneUrl;
+    if (voiceClipId) return this.manifest?.voiceClipUrls[voiceClipId] ?? null;
+    return null;
+  }
+
+  private loadNarrationBuffer(sceneId: string, url: string): Promise<AudioBuffer | null> {
+    const cached = this.narrationBuffers.get(sceneId);
+    if (cached) return Promise.resolve(cached);
+
+    const inflight = this.narrationRequests.get(sceneId);
+    if (inflight) return inflight;
+
+    const request = (async (): Promise<AudioBuffer | null> => {
+      const ctx = this.ensureContext();
+      if (!ctx) {
+        this.lastError = 'Audio is not supported in this browser.';
+        return null;
+      }
+      try {
+        const res = await fetch(url);
+        if (!res.ok) throw new Error(`HTTP ${res.status}`);
+        const bytes = await res.arrayBuffer();
+        if (bytes.byteLength < 128) throw new Error('empty audio file');
+        const decoded = await ctx.decodeAudioData(bytes.slice(0));
+        this.narrationBuffers.set(sceneId, decoded);
+        if (this.lastError?.startsWith('Narration audio')) this.lastError = null;
+        return decoded;
+      } catch (err) {
+        const detail = err instanceof Error ? err.message : 'unknown error';
+        this.lastError = `Narration audio could not be loaded (${detail}). Check the connection and press Restart to try again.`;
+        return null;
+      } finally {
+        this.narrationRequests.delete(sceneId);
+      }
+    })();
+
+    this.narrationRequests.set(sceneId, request);
+    return request;
+  }
+
+  prefetchSceneNarration(sceneId: string, _scriptLines: TimedScriptLine[]) {
+    const url = this.resolveNarrationUrl(sceneId);
+    if (!url) return;
+    if (this.narrationBuffers.has(sceneId)) return;
+    void this.loadNarrationBuffer(sceneId, url);
+  }
+
+  /** Preloads every narration clip once so playback never waits on the network. */
+  prepareAllNarration(scenes: FilmScene[]) {
+    scenes.forEach((scene) => {
+      const url = this.resolveNarrationUrl(scene.id, scene.voiceClipId);
+      if (url && !this.narrationBuffers.has(scene.id)) {
+        void this.loadNarrationBuffer(scene.id, url);
+      }
+    });
+  }
+
+  private startBufferPlayback(
+    sceneId: string,
+    buffer: AudioBuffer,
+    offsetSec: number,
+    epoch: number
+  ) {
+    const ctx = this.ensureContext();
+    if (!ctx || !this.speechGain || epoch !== this.playbackEpoch) return;
+
+    this.stopCurrentBufferNode();
+
+    const speed = this.manifest?.sceneNarrationSpeeds?.[sceneId] ?? 1;
+    const effectiveDuration = buffer.duration / speed;
+    const safeOffset = Math.max(0, Math.min(effectiveDuration - 0.05, offsetSec));
+    const src = ctx.createBufferSource();
+    src.buffer = buffer;
+    src.playbackRate.value = speed;
+    src.connect(this.speechGain);
+
+    this.activeSpeechBuffer = buffer;
+    this.speechDurationSec = effectiveDuration;
+    this.speechOffsetSec = safeOffset;
+    this.speechStartCtxTime = ctx.currentTime - safeOffset;
+    this.currentSpeechSource = src;
+    this.completedSceneId = null;
+
+    src.onended = () => {
+      if (this.currentSpeechSource !== src) return;
+      this.currentSpeechSource = null;
+      this.speechOffsetSec = this.speechDurationSec;
+      this.completedSceneId = sceneId;
+      this.updateDucking();
+    };
+
+    src.start(0, Math.min(buffer.duration, safeOffset * speed));
+    this.updateDucking();
+  }
+
+  private stopCurrentBufferNode() {
+    if (this.currentSpeechSource) {
+      const src = this.currentSpeechSource;
+      this.currentSpeechSource = null;
+      try {
+        src.onended = null;
+        src.stop();
+        src.disconnect();
+      } catch {
+        // ignore
+      }
+    }
+  }
+
+  private pauseNarration() {
     if (this.currentSpeechSource && this.ctx) {
       this.speechOffsetSec = Math.max(
         0,
         Math.min(this.speechDurationSec, this.ctx.currentTime - this.speechStartCtxTime)
       );
-      const src = this.currentSpeechSource;
-      this.currentSpeechSource = null;
-      try {
-        src.stop();
-        src.disconnect();
-      } catch {
-        // noop
-      }
-    }
-
-    if (this.fallbackSpeaking && typeof window !== 'undefined' && 'speechSynthesis' in window) {
-      this.clearFallbackTimers();
-      try {
-        window.speechSynthesis.pause();
-      } catch {
-        // noop
-      }
+      this.stopCurrentBufferNode();
     }
   }
 
-  private resumeSpeechOnly() {
+  private resumeNarration() {
     if (
       this.activeSpeechBuffer &&
       this.activeSceneId &&
@@ -656,127 +686,7 @@ class NarratedWrappedAudioEngine {
         this.speechOffsetSec,
         this.playbackEpoch
       );
-      return;
     }
-
-    if (
-      this.ttsEngineMode === 'browser-fallback' &&
-      this.activeSceneId &&
-      this.completedSceneId !== this.activeSceneId &&
-      this.fallbackLines.length > 0
-    ) {
-      if (typeof window !== 'undefined' && 'speechSynthesis' in window) {
-        if (window.speechSynthesis.paused) {
-          window.speechSynthesis.resume();
-          this.startFallbackKeepalive();
-        } else if (!window.speechSynthesis.speaking) {
-          const startIdx = this.fallbackLineIdx ?? 0;
-          this.speakWithBrowserFallback(
-            this.activeSceneId,
-            this.fallbackLines,
-            startIdx,
-            this.playbackEpoch
-          );
-        }
-      }
-    }
-  }
-
-  private resumeScoreAndGroove() {
-    const customScore =
-      this.manifest?.actScoreUrls[this.currentMood] ?? this.manifest?.defaultScoreUrl ?? null;
-    if (customScore && this.scoreAudio) {
-      void this.scoreAudio.play().catch(() => this.startGrooveLoop());
-    } else {
-      this.startGrooveLoop();
-    }
-  }
-
-  async prefetchSceneNarration(sceneId: string, scriptLines: TimedScriptLine[]) {
-    if (!scriptLines.length) return;
-    if (this.rawWavCache.has(sceneId) || this.decodedSpeechCache.has(sceneId)) return;
-    // Wait for batch warmup if scheduled instead of firing redundant single calls
-    if (this.batchPromiseBySceneId.has(sceneId)) return;
-    void this.fetchSceneAudioBytes(sceneId, scriptLines);
-  }
-
-  private async fetchSceneAudioBytes(
-    sceneId: string,
-    scriptLines: TimedScriptLine[]
-  ): Promise<ArrayBuffer | null> {
-    const existing = this.rawWavCache.get(sceneId);
-    if (existing) return existing;
-
-    const customUrl = this.manifest?.sceneNarrationUrls[sceneId] ?? null;
-    const text = buildNarrationPromptText(scriptLines);
-    if (!customUrl && !text) return null;
-
-    // Await active batch promise if this scene is inside the batch warmup queue
-    if (!customUrl) {
-      const batchWait = this.batchPromiseBySceneId.get(sceneId);
-      if (batchWait) {
-        await batchWait;
-      }
-    }
-
-    const cacheKey = customUrl ? `custom:${customUrl}` : `tts:${sceneId}`;
-    const inflight = this.inFlightFetch.get(cacheKey);
-    if (inflight) return inflight;
-
-    const reqPromise = (async (): Promise<ArrayBuffer | null> => {
-      const controller = new AbortController();
-      const timeoutId = window.setTimeout(() => controller.abort(), 16000);
-      try {
-        if (customUrl) {
-          const res = await fetch(customUrl, { signal: controller.signal });
-          if (!res.ok) throw new Error(`Custom audio failed (${res.status})`);
-          const buf = await res.arrayBuffer();
-          this.rawWavCache.set(sceneId, buf);
-          this.ttsEngineMode = 'custom';
-          this.lastTtsError = null;
-          return buf;
-        }
-
-        const res = await fetch('/api/tts', {
-          method: 'POST',
-          headers: { 'Content-Type': 'application/json' },
-          body: JSON.stringify({ sceneId, text }),
-          signal: controller.signal,
-        });
-
-        if (!res.ok) {
-          let errMsg = `Speech API unavailable (${res.status})`;
-          try {
-            const payload = (await res.json()) as { error?: string };
-            if (payload?.error) errMsg = payload.error;
-          } catch {
-            // noop
-          }
-          this.lastTtsError = errMsg;
-          return null;
-        }
-
-        const wavBuffer = await res.arrayBuffer();
-        if (wavBuffer.byteLength < 64) {
-          this.lastTtsError = 'Received empty narration audio.';
-          return null;
-        }
-
-        this.rawWavCache.set(sceneId, wavBuffer);
-        this.lastTtsError = null;
-        return wavBuffer;
-      } catch (err) {
-        this.lastTtsError =
-          err instanceof Error ? err.message : 'Unable to reach TTS narration service.';
-        return null;
-      } finally {
-        window.clearTimeout(timeoutId);
-        this.inFlightFetch.delete(cacheKey);
-      }
-    })();
-
-    this.inFlightFetch.set(cacheKey, reqPromise);
-    return reqPromise;
   }
 
   async playSceneAudio(
@@ -792,90 +702,63 @@ class NarratedWrappedAudioEngine {
 
     this.ensureContext();
 
-    // 1. Background Soundtrack Layer
-    const customScore =
-      this.manifest?.actScoreUrls[mood] ?? this.manifest?.defaultScoreUrl ?? null;
+    // 1. Music layer — started synchronously so the first play() stays inside the user gesture.
+    this.playScoreForMood(mood);
 
-    if (customScore) {
-      this.stopGrooveLoop();
-      try {
-        if (!this.scoreAudio || this.currentScoreSrc !== customScore) {
-          this.scoreAudio?.pause();
-          this.scoreAudio = new Audio(customScore);
-          this.scoreAudio.loop = true;
-          this.currentScoreSrc = customScore;
-        }
-        this.scoreAudio.volume = Math.max(0, Math.min(1, this.getEffectiveMusicVolume() * 0.85));
-        await this.scoreAudio.play();
-      } catch {
-        this.startGrooveLoop();
-      }
-    } else {
-      this.scoreAudio?.pause();
-      this.startGrooveLoop();
-    }
-
-    // 2. Spoken Narration Layer (only when inside a film scene with script lines)
+    // 2. Narration layer
     if (sceneId && scriptLines && scriptLines.length > 0) {
       const epoch = ++this.playbackEpoch;
-      this.stopSpeechAudioInternal(false);
+      this.stopCurrentBufferNode();
       this.activeSceneId = sceneId;
+      this.activeSpeechBuffer = null;
       this.completedSceneId = null;
       this.speechOffsetSec = 0;
+      this.speechDurationSec = 0;
 
-      const customClipUrl = voiceClipId ? (this.manifest?.voiceClipUrls[voiceClipId] ?? null) : null;
-      const effectiveUrl = this.manifest?.sceneNarrationUrls[sceneId] ?? customClipUrl;
+      const url = this.resolveNarrationUrl(sceneId, voiceClipId);
+      if (!url) {
+        this.loadingSceneId = null;
+        this.lastError = 'No narration audio is available for this scene.';
+        this.updateDucking();
+        return;
+      }
 
       this.loadingSceneId = sceneId;
-      this.applyVolume();
+      this.updateDucking();
 
-      let decoded = effectiveUrl ? undefined : this.decodedSpeechCache.get(sceneId);
-      if (!decoded) {
-        const bytes = await this.fetchSceneAudioBytes(sceneId, scriptLines);
-        if (epoch !== this.playbackEpoch || !this.enabled || this.paused) {
-          if (this.loadingSceneId === sceneId) this.loadingSceneId = null;
-          this.applyVolume();
-          return;
-        }
-
-        if (bytes && this.ctx) {
-          try {
-            decoded = await this.ctx.decodeAudioData(bytes.slice(0));
-            this.decodedSpeechCache.set(sceneId, decoded);
-            this.ttsEngineMode = effectiveUrl ? 'custom' : 'gemini';
-          } catch {
-            decoded = undefined;
-            this.lastTtsError = 'Failed to decode WAV narration audio.';
-          }
-        }
-      } else {
-        this.ttsEngineMode = effectiveUrl ? 'custom' : 'gemini';
-      }
+      const buffer = await this.loadNarrationBuffer(sceneId, url);
 
       if (epoch !== this.playbackEpoch || !this.enabled || this.paused) {
         if (this.loadingSceneId === sceneId) this.loadingSceneId = null;
-        this.applyVolume();
+        this.updateDucking();
         return;
       }
 
       this.loadingSceneId = null;
 
-      if (decoded) {
-        const offsetSec =
-          startProgressRatio > 0.02 && startProgressRatio < 0.92
-            ? decoded.duration * startProgressRatio
-            : 0;
-        this.startBufferPlayback(sceneId, decoded, offsetSec, epoch);
-      } else {
-        const startLineIdx =
-          startProgressRatio > 0.05
-            ? Math.min(scriptLines.length - 1, Math.floor(startProgressRatio * scriptLines.length))
-            : 0;
-        this.speakWithBrowserFallback(sceneId, scriptLines, startLineIdx, epoch);
+      if (!buffer) {
+        // Failure was recorded in lastError — music stays up, no silent caption-only fallback.
+        this.updateDucking();
+        return;
       }
+
+      const speed = this.manifest?.sceneNarrationSpeeds?.[sceneId] ?? 1;
+      const effectiveDuration = buffer.duration / speed;
+      const offsetSec =
+        startProgressRatio > 0.02 && startProgressRatio < 0.92
+          ? effectiveDuration * startProgressRatio
+          : 0;
+      this.startBufferPlayback(sceneId, buffer, offsetSec, epoch);
     } else {
       this.playbackEpoch += 1;
-      this.stopSpeechAudioInternal(true);
+      this.stopCurrentBufferNode();
+      this.activeSceneId = null;
+      this.activeSpeechBuffer = null;
+      this.loadingSceneId = null;
+      this.completedSceneId = null;
+      this.speechDurationSec = 0;
+      this.speechOffsetSec = 0;
+      this.updateDucking();
     }
 
     if (accent !== 'none') {
@@ -883,197 +766,110 @@ class NarratedWrappedAudioEngine {
     }
   }
 
-  private startBufferPlayback(
-    sceneId: string,
-    buffer: AudioBuffer,
-    offsetSec: number,
-    epoch: number
-  ) {
-    const ctx = this.ensureContext();
-    if (!ctx || !this.speechGain || epoch !== this.playbackEpoch) return;
-
-    this.stopCurrentBufferNode();
-
-    const safeOffset = Math.max(0, Math.min(buffer.duration - 0.05, offsetSec));
-    const src = ctx.createBufferSource();
-    src.buffer = buffer;
-    src.connect(this.speechGain);
-
-    this.activeSpeechBuffer = buffer;
-    this.speechDurationSec = buffer.duration;
-    this.speechOffsetSec = safeOffset;
-    this.speechStartCtxTime = ctx.currentTime - safeOffset;
-    this.currentSpeechSource = src;
-    this.completedSceneId = null;
-
-    src.onended = () => {
-      if (this.currentSpeechSource !== src) return;
-      this.currentSpeechSource = null;
-      this.speechOffsetSec = this.speechDurationSec;
-      this.completedSceneId = sceneId;
-      this.applyVolume();
+  /** Read-only snapshot of the live audio graph — used by the audio panel and dev diagnostics. */
+  getDiagnostics() {
+    const active = this.activeScoreUrl ? (this.scorePlayers.get(this.activeScoreUrl) ?? null) : null;
+    return {
+      contextState: this.ctx?.state ?? 'none',
+      enabled: this.enabled,
+      paused: this.paused,
+      volume: this.volume,
+      masterGain: this.masterGain?.gain.value ?? null,
+      musicGain: this.musicGain?.gain.value ?? null,
+      scoreUrl: this.activeScoreUrl,
+      scorePlaying: Boolean(active && !active.el.paused && active.el.readyState >= 2),
+      scoreCurrentTime: active ? active.el.currentTime : null,
+      grooveRunning: this.schedulerTimer !== null,
+      narrationSceneId: this.activeSceneId,
+      narrationSpeaking: Boolean(this.currentSpeechSource),
+      narrationLoading: Boolean(this.loadingSceneId),
+      narrationTimeSec:
+        this.currentSpeechSource && this.ctx ? this.ctx.currentTime - this.speechStartCtxTime : null,
+      narrationDurationSec: this.speechDurationSec,
+      ducking: this.isNarrationActive() && this.enabled && !this.paused,
+      cueCount: this.cueCount,
+      lastCue: this.lastCue,
+      error: this.lastError,
     };
-
-    src.start(0, safeOffset);
-    this.applyVolume();
   }
 
-  private clearFallbackTimers() {
-    if (this.fallbackTimerId !== null) {
-      window.clearTimeout(this.fallbackTimerId);
-      this.fallbackTimerId = null;
+  // ---------------------------------------------------------------------------
+  // Transport controls
+  // ---------------------------------------------------------------------------
+
+  async setEnabled(
+    next: boolean,
+    mood: DocumentaryMood,
+    sceneId?: string,
+    scriptLines?: TimedScriptLine[],
+    voiceClipId?: string
+  ): Promise<boolean> {
+    this.enabled = next;
+    this.currentMood = mood;
+    if (!next) {
+      this.stopAllAudio();
+      return false;
     }
-    if (this.fallbackWatchdogId !== null) {
-      window.clearTimeout(this.fallbackWatchdogId);
-      this.fallbackWatchdogId = null;
+    this.ensureContext();
+    this.applyMasterGain();
+    if (!this.paused) {
+      await this.playSceneAudio(mood, sceneId, scriptLines, voiceClipId, 'none');
     }
-    if (this.fallbackKeepaliveId !== null) {
-      window.clearInterval(this.fallbackKeepaliveId);
-      this.fallbackKeepaliveId = null;
-    }
+    return true;
   }
 
-  private startFallbackKeepalive() {
-    if (this.fallbackKeepaliveId !== null) {
-      window.clearInterval(this.fallbackKeepaliveId);
-    }
-    // Prevents Chrome from pausing SpeechSynthesis mid-utterance (~15s bug)
-    this.fallbackKeepaliveId = window.setInterval(() => {
-      if (typeof window === 'undefined' || !('speechSynthesis' in window)) return;
-      if (!this.fallbackSpeaking || this.paused) return;
-      if (window.speechSynthesis.speaking && !window.speechSynthesis.paused) {
-        try {
-          window.speechSynthesis.pause();
-          window.speechSynthesis.resume();
-        } catch {
-          // noop
-        }
-      }
-    }, 9500);
-  }
+  setPaused(paused: boolean) {
+    if (this.paused === paused) return;
+    this.paused = paused;
+    if (!this.enabled) return;
 
-  private speakWithBrowserFallback(
-    sceneId: string,
-    lines: TimedScriptLine[],
-    startIdx: number,
-    epoch: number
-  ) {
-    if (
-      typeof window === 'undefined' ||
-      !('speechSynthesis' in window) ||
-      typeof SpeechSynthesisUtterance === 'undefined'
-    ) {
-      this.ttsEngineMode = 'unavailable';
-      this.fallbackSpeaking = false;
-      this.applyVolume();
-      return;
-    }
-
-    this.ttsEngineMode = 'browser-fallback';
-    this.fallbackLines = lines;
-    this.fallbackActiveEpoch = epoch;
-    this.clearFallbackTimers();
-
-    const needsDelay = window.speechSynthesis.speaking || window.speechSynthesis.pending;
-    if (needsDelay) {
-      window.speechSynthesis.cancel();
-    }
-
-    if (!this.fallbackVoice) {
-      this.fallbackVoice = pickConsistentEnglishVoice();
-    }
-
-    const speakIndex = (idx: number) => {
-      if (
-        epoch !== this.fallbackActiveEpoch ||
-        epoch !== this.playbackEpoch ||
-        !this.enabled ||
-        this.paused
-      ) {
-        return;
-      }
-
-      if (idx >= lines.length) {
-        this.clearFallbackTimers();
-        this.fallbackSpeaking = false;
-        this.fallbackLineIdx = null;
-        this.completedSceneId = sceneId;
-        this.applyVolume();
-        return;
-      }
-
-      const line = lines[idx];
-      const utterance = new SpeechSynthesisUtterance(line.text);
-      if (this.fallbackVoice) {
-        utterance.voice = this.fallbackVoice;
-      }
-      utterance.lang = 'en-US';
-      utterance.rate = 0.96;
-      utterance.pitch = 1.0;
-      utterance.volume = this.volume <= 0.01 ? 0 : Math.min(1, this.volume * 1.35 + 0.15);
-
-      let settled = false;
-      const advanceLine = () => {
-        if (settled) return;
-        settled = true;
-        if (this.fallbackWatchdogId !== null) {
-          window.clearTimeout(this.fallbackWatchdogId);
-          this.fallbackWatchdogId = null;
-        }
-        if (epoch !== this.playbackEpoch || this.paused) return;
-        speakIndex(idx + 1);
-      };
-
-      utterance.onstart = () => {
-        if (epoch !== this.playbackEpoch) return;
-        this.fallbackSpeaking = true;
-        this.fallbackLineIdx = idx;
-        this.applyVolume();
-      };
-
-      utterance.onend = advanceLine;
-
-      utterance.onerror = (evt) => {
-        if (evt.error === 'canceled' || evt.error === 'interrupted') return;
-        this.clearFallbackTimers();
-        this.fallbackSpeaking = false;
-        this.fallbackLineIdx = null;
-        this.ttsEngineMode = 'unavailable';
-        this.lastTtsError =
-          this.lastTtsError ?? `Browser speech synthesis error: ${evt.error}`;
-        this.applyVolume();
-      };
-
-      // Safety watchdog in case browser speech fails to emit `onend`
-      const estimatedMs = Math.max(7000, Math.round(line.text.length * 85) + 4500);
-      this.fallbackWatchdogId = window.setTimeout(advanceLine, estimatedMs);
-
-      this.fallbackSpeaking = true;
-      this.fallbackLineIdx = idx;
-      this.applyVolume();
-      window.speechSynthesis.speak(utterance);
-      this.startFallbackKeepalive();
-    };
-
-    if (needsDelay) {
-      this.fallbackSpeaking = true;
-      this.fallbackLineIdx = startIdx;
-      this.applyVolume();
-      this.fallbackTimerId = window.setTimeout(() => speakIndex(startIdx), 55);
+    if (paused) {
+      this.pauseScores();
+      this.stopGrooveLoop();
+      this.pauseNarration();
+      this.applyMasterGain();
+      this.updateDucking();
     } else {
-      speakIndex(startIdx);
+      this.ensureContext();
+      this.applyMasterGain();
+      this.resumeScores();
+      if (!this.activeScoreUrl) this.startGrooveLoop();
+      this.resumeNarration();
+      this.updateDucking();
     }
+  }
+
+  /**
+   * Re-attempts playback after the browser blocked audio (autoplay policy).
+   * Must be called from a user gesture (click / tap).
+   */
+  async retryAudioPlayback(
+    mood: DocumentaryMood,
+    sceneId?: string,
+    scriptLines?: TimedScriptLine[],
+    voiceClipId?: string,
+    startProgressRatio = 0
+  ) {
+    this.lastError = null;
+    this.unlockAudioContext();
+    this.enabled = true;
+    this.paused = false;
+    this.applyMasterGain();
+    await this.playSceneAudio(mood, sceneId, scriptLines, voiceClipId, 'none', startProgressRatio);
   }
 
   restartFilmAudio(mood: DocumentaryMood, sceneId?: string, scriptLines?: TimedScriptLine[]) {
     this.stepIndex = 0;
     this.currentMood = mood;
     this.completedSceneId = null;
-    if (this.scoreAudio) {
-      try {
-        this.scoreAudio.currentTime = 0;
-      } catch {
-        // noop
+    if (this.activeScoreUrl) {
+      const player = this.scorePlayers.get(this.activeScoreUrl);
+      if (player) {
+        try {
+          player.el.currentTime = 0;
+        } catch {
+          // ignore
+        }
       }
     }
     if (this.enabled && !this.paused) {
@@ -1081,56 +877,52 @@ class NarratedWrappedAudioEngine {
     }
   }
 
-  private stopCurrentBufferNode() {
-    if (this.currentSpeechSource) {
-      const src = this.currentSpeechSource;
-      this.currentSpeechSource = null;
-      try {
-        src.stop();
-        src.disconnect();
-      } catch {
-        // noop
-      }
-    }
-  }
-
-  private stopSpeechAudioInternal(clearScene: boolean) {
+  private stopAllAudio() {
+    this.playbackEpoch += 1;
+    this.pauseScores();
     this.stopCurrentBufferNode();
+    this.stopGrooveLoop();
+    this.activeSceneId = null;
+    this.activeSpeechBuffer = null;
     this.loadingSceneId = null;
-    this.clearFallbackTimers();
-
-    if (typeof window !== 'undefined' && 'speechSynthesis' in window) {
-      this.fallbackActiveEpoch += 1;
-      try {
-        if (window.speechSynthesis.speaking || window.speechSynthesis.pending) {
-          window.speechSynthesis.cancel();
-        }
-      } catch {
-        // noop
-      }
-    }
-    this.fallbackSpeaking = false;
-    this.fallbackLineIdx = null;
-
-    if (clearScene) {
-      this.activeSceneId = null;
-      this.activeSpeechBuffer = null;
-      this.speechOffsetSec = 0;
-      this.speechDurationSec = 0;
-      this.completedSceneId = null;
-    }
-    this.applyVolume();
+    this.completedSceneId = null;
+    this.speechOffsetSec = 0;
+    this.speechDurationSec = 0;
+    this.applyMasterGain();
+    this.updateDucking();
   }
+
+  dispose() {
+    this.enabled = false;
+    this.stopAllAudio();
+    this.scorePlayers.forEach((player) => {
+      if (player.stopTimer !== null) window.clearTimeout(player.stopTimer);
+      try {
+        player.el.pause();
+      } catch {
+        // ignore
+      }
+    });
+    this.scorePlayers.clear();
+    this.activeScoreUrl = null;
+    this.narrationBuffers.clear();
+    if (this.ctx) {
+      void this.ctx.close().catch(() => {});
+      this.ctx = null;
+    }
+    this.masterGain = null;
+    this.musicGain = null;
+    this.speechGain = null;
+    this.sfxGain = null;
+  }
+
+  // ---------------------------------------------------------------------------
+  // Built-in instrumental groove engine (used for sections without a generated track)
+  // ---------------------------------------------------------------------------
 
   private startGrooveLoop() {
     const ctx = this.ensureContext();
-    if (!ctx || !this.masterGain) return;
-
-    this.masterGain.gain.setTargetAtTime(
-      Math.max(0.0001, this.getEffectiveMusicVolume() * 0.72),
-      ctx.currentTime,
-      0.12
-    );
+    if (!ctx || !this.musicGain) return;
 
     if (this.schedulerTimer !== null) return;
     this.nextStepTime = ctx.currentTime + 0.04;
@@ -1155,7 +947,7 @@ class NarratedWrappedAudioEngine {
   }
 
   private scheduleStep(globalStep: number, time: number) {
-    if (!this.ctx || !this.musicBus) return;
+    if (!this.ctx || !this.musicGain) return;
     const p = PROFILES[this.currentMood];
     const step = globalStep % 16;
 
@@ -1179,7 +971,7 @@ class NarratedWrappedAudioEngine {
   }
 
   private triggerKick(time: number, intensity: number) {
-    if (!this.ctx || !this.musicBus) return;
+    if (!this.ctx || !this.musicGain) return;
     const osc = this.ctx.createOscillator();
     const gain = this.ctx.createGain();
     osc.type = 'sine';
@@ -1190,13 +982,13 @@ class NarratedWrappedAudioEngine {
     gain.gain.exponentialRampToValueAtTime(0.0001, time + 0.22);
 
     osc.connect(gain);
-    gain.connect(this.musicBus);
+    gain.connect(this.musicGain);
     osc.start(time);
     osc.stop(time + 0.24);
   }
 
   private triggerSnare(time: number, intensity: number) {
-    if (!this.ctx || !this.musicBus || !this.noiseBuffer) return;
+    if (!this.ctx || !this.musicGain || !this.noiseBuffer) return;
     const noise = this.ctx.createBufferSource();
     noise.buffer = this.noiseBuffer;
 
@@ -1211,7 +1003,7 @@ class NarratedWrappedAudioEngine {
 
     noise.connect(filter);
     filter.connect(nGain);
-    nGain.connect(this.musicBus);
+    nGain.connect(this.musicGain);
     noise.start(time);
     noise.stop(time + 0.15);
 
@@ -1223,13 +1015,13 @@ class NarratedWrappedAudioEngine {
     bGain.gain.setValueAtTime(0.14 * intensity, time);
     bGain.gain.exponentialRampToValueAtTime(0.0001, time + 0.09);
     body.connect(bGain);
-    bGain.connect(this.musicBus);
+    bGain.connect(this.musicGain);
     body.start(time);
     body.stop(time + 0.1);
   }
 
   private triggerHat(time: number, level: number) {
-    if (!this.ctx || !this.musicBus || !this.noiseBuffer) return;
+    if (!this.ctx || !this.musicGain || !this.noiseBuffer) return;
     const src = this.ctx.createBufferSource();
     src.buffer = this.noiseBuffer;
 
@@ -1243,13 +1035,13 @@ class NarratedWrappedAudioEngine {
 
     src.connect(hp);
     hp.connect(g);
-    g.connect(this.musicBus);
+    g.connect(this.musicGain);
     src.start(time);
     src.stop(time + 0.06);
   }
 
   private triggerBass(time: number, freq: number, cutoff: number, intensity: number) {
-    if (!this.ctx || !this.musicBus) return;
+    if (!this.ctx || !this.musicGain) return;
     const osc = this.ctx.createOscillator();
     const sub = this.ctx.createOscillator();
     const filter = this.ctx.createBiquadFilter();
@@ -1271,7 +1063,7 @@ class NarratedWrappedAudioEngine {
     osc.connect(filter);
     sub.connect(filter);
     filter.connect(gain);
-    gain.connect(this.musicBus);
+    gain.connect(this.musicGain);
 
     osc.start(time);
     sub.start(time);
@@ -1285,7 +1077,7 @@ class NarratedWrappedAudioEngine {
     cutoff: number,
     gainLevel: number
   ) {
-    if (!this.ctx || !this.musicBus) return;
+    if (!this.ctx || !this.musicGain) return;
     const filter = this.ctx.createBiquadFilter();
     filter.type = 'lowpass';
     filter.frequency.setValueAtTime(cutoff * 1.15, time);
@@ -1297,7 +1089,7 @@ class NarratedWrappedAudioEngine {
     g.gain.exponentialRampToValueAtTime(0.0001, time + 0.28);
 
     filter.connect(g);
-    g.connect(this.musicBus);
+    g.connect(this.musicGain);
 
     chordMidi.forEach((m) => {
       if (!this.ctx) return;
@@ -1311,7 +1103,7 @@ class NarratedWrappedAudioEngine {
   }
 
   private triggerPluck(time: number, freq: number, cutoff: number, intensity: number) {
-    if (!this.ctx || !this.musicBus) return;
+    if (!this.ctx || !this.musicGain) return;
     const osc = this.ctx.createOscillator();
     const filter = this.ctx.createBiquadFilter();
     const g = this.ctx.createGain();
@@ -1328,10 +1120,14 @@ class NarratedWrappedAudioEngine {
 
     osc.connect(filter);
     filter.connect(g);
-    g.connect(this.musicBus);
+    g.connect(this.musicGain);
     osc.start(time);
     osc.stop(time + 0.17);
   }
+
+  // ---------------------------------------------------------------------------
+  // Transition sound effects (sit on their own bus, never ducked by narration)
+  // ---------------------------------------------------------------------------
 
   triggerTransitionAccent(
     accent: 'drop' | 'riser' | 'hit' | 'award',
@@ -1339,13 +1135,13 @@ class NarratedWrappedAudioEngine {
   ) {
     if (!this.enabled || this.paused) return;
     const ctx = this.ensureContext();
-    if (!ctx || !this.musicBus) return;
+    if (!ctx || !this.sfxGain) return;
 
     const now = ctx.currentTime;
     const profile = PROFILES[mood];
 
     if (accent === 'hit' || accent === 'drop') {
-      this.triggerKick(now, 1.15);
+      this.triggerSfxKick(now, 1.15);
       if (this.noiseBuffer) {
         const src = ctx.createBufferSource();
         src.buffer = this.noiseBuffer;
@@ -1357,7 +1153,7 @@ class NarratedWrappedAudioEngine {
         g.gain.exponentialRampToValueAtTime(0.0001, now + 0.28);
         src.connect(bp);
         bp.connect(g);
-        g.connect(this.musicBus);
+        g.connect(this.sfxGain);
         src.start(now);
         src.stop(now + 0.3);
       }
@@ -1379,7 +1175,7 @@ class NarratedWrappedAudioEngine {
       g.gain.exponentialRampToValueAtTime(0.0001, now + 0.48);
       src.connect(hp);
       hp.connect(g);
-      g.connect(this.musicBus);
+      g.connect(this.sfxGain);
       src.start(now);
       src.stop(now + 0.5);
       return;
@@ -1395,34 +1191,122 @@ class NarratedWrappedAudioEngine {
         g.gain.exponentialRampToValueAtTime(0.09, now + idx * 0.065 + 0.03);
         g.gain.exponentialRampToValueAtTime(0.0001, now + idx * 0.065 + 0.85);
         osc.connect(g);
-        g.connect(this.musicBus!);
+        g.connect(this.sfxGain!);
         osc.start(now + idx * 0.065);
         osc.stop(now + idx * 0.065 + 0.9);
       });
     }
   }
 
-  private stopAllAudio() {
-    this.playbackEpoch += 1;
-    this.scoreAudio?.pause();
-    this.stopSpeechAudioInternal(true);
-    this.stopGrooveLoop();
-    if (this.ctx && this.masterGain) {
-      this.masterGain.gain.setTargetAtTime(0.0001, this.ctx.currentTime, 0.08);
-    }
+  private triggerSfxKick(time: number, intensity: number) {
+    if (!this.ctx || !this.sfxGain) return;
+    const osc = this.ctx.createOscillator();
+    const gain = this.ctx.createGain();
+    osc.type = 'sine';
+    osc.frequency.setValueAtTime(150, time);
+    osc.frequency.exponentialRampToValueAtTime(44, time + 0.1);
+    gain.gain.setValueAtTime(0.4 * intensity, time);
+    gain.gain.exponentialRampToValueAtTime(0.0001, time + 0.24);
+    osc.connect(gain);
+    gain.connect(this.sfxGain);
+    osc.start(time);
+    osc.stop(time + 0.26);
   }
 
-  dispose() {
-    this.enabled = false;
-    this.stopAllAudio();
-    if (this.ctx) {
-      void this.ctx.close().catch(() => {});
-      this.ctx = null;
+  private cueTone(
+    freq: number,
+    start: number,
+    duration: number,
+    level: number,
+    type: OscillatorType = 'sine',
+    endFreq?: number
+  ) {
+    if (!this.ctx || !this.sfxGain) return;
+    const osc = this.ctx.createOscillator();
+    const gain = this.ctx.createGain();
+    osc.type = type;
+    osc.frequency.setValueAtTime(freq, start);
+    if (endFreq) osc.frequency.exponentialRampToValueAtTime(endFreq, start + duration);
+    gain.gain.setValueAtTime(0.0001, start);
+    gain.gain.linearRampToValueAtTime(level, start + 0.012);
+    gain.gain.exponentialRampToValueAtTime(0.0001, start + duration);
+    osc.connect(gain);
+    gain.connect(this.sfxGain);
+    osc.start(start);
+    osc.stop(start + duration + 0.02);
+  }
+
+  /** Subtle, tasteful sound effects synced to reveals, counters and transitions. */
+  triggerCue(cue: SfxCueType) {
+    if (!this.enabled || this.paused) return;
+    const ctx = this.ensureContext();
+    if (!ctx || !this.sfxGain) return;
+    this.cueCount += 1;
+    this.lastCue = cue;
+    const now = ctx.currentTime + 0.005;
+
+    if (cue === 'pop') {
+      this.cueTone(420, now, 0.11, 0.075, 'sine', 760);
+      return;
     }
-    this.masterGain = null;
-    this.musicBus = null;
-    this.speechGain = null;
+    if (cue === 'tick') {
+      this.cueTone(1180, now, 0.045, 0.045, 'triangle', 900);
+      return;
+    }
+    if (cue === 'chime') {
+      this.cueTone(880, now, 0.34, 0.05, 'sine');
+      this.cueTone(1320, now + 0.07, 0.4, 0.045, 'sine');
+      return;
+    }
+    if (cue === 'sparkle') {
+      [1046, 1318, 1568, 2093].forEach((freq, idx) => {
+        this.cueTone(freq, now + idx * 0.05, 0.24, 0.04, 'sine');
+      });
+      return;
+    }
+    if (cue === 'impact') {
+      this.cueTone(150, now, 0.28, 0.16, 'sine', 46);
+      if (this.noiseBuffer) {
+        const src = ctx.createBufferSource();
+        src.buffer = this.noiseBuffer;
+        const bp = ctx.createBiquadFilter();
+        bp.type = 'bandpass';
+        bp.frequency.setValueAtTime(1600, now);
+        const g = ctx.createGain();
+        g.gain.setValueAtTime(0.06, now);
+        g.gain.exponentialRampToValueAtTime(0.0001, now + 0.18);
+        src.connect(bp);
+        bp.connect(g);
+        g.connect(this.sfxGain);
+        src.start(now);
+        src.stop(now + 0.2);
+      }
+      return;
+    }
+    // whoosh
+    if (!this.noiseBuffer) return;
+    const src = ctx.createBufferSource();
+    src.buffer = this.noiseBuffer;
+    const bp = ctx.createBiquadFilter();
+    bp.type = 'bandpass';
+    bp.Q.setValueAtTime(1.6, now);
+    bp.frequency.setValueAtTime(380, now);
+    bp.frequency.exponentialRampToValueAtTime(2400, now + 0.3);
+    const g = ctx.createGain();
+    g.gain.setValueAtTime(0.0001, now);
+    g.gain.linearRampToValueAtTime(0.07, now + 0.1);
+    g.gain.exponentialRampToValueAtTime(0.0001, now + 0.34);
+    src.connect(bp);
+    bp.connect(g);
+    g.connect(this.sfxGain);
+    src.start(now);
+    src.stop(now + 0.36);
   }
 }
 
 export const audioEngine = new NarratedWrappedAudioEngine();
+
+if (typeof window !== 'undefined' && import.meta.env?.DEV) {
+  (window as unknown as { __ttAudioEngine?: NarratedWrappedAudioEngine }).__ttAudioEngine =
+    audioEngine;
+}

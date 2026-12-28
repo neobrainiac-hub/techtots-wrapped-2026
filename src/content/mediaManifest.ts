@@ -6,7 +6,8 @@ import type { AudioManifest } from '../types/wrapped';
  * -------------------------------------------------------------------------
  * 1. Authentic photography & screenshots live in `documentaryMedia`.
  * 2. Replaceable electronic music tracks live in `defaultScoreUrl` / `actScoreUrls`.
- * 3. Spoken narration is generated automatically via Gemini Neural TTS (`/api/tts`).
+ * 3. Spoken narration is AI-generated once (Base44 speech generation) and stored in
+ *    `/assets/audio/narration` — the same files are reused on every playback.
  * 4. Optional recorded overrides can still be placed in `sceneNarrationUrls` or `voiceClipUrls`.
  */
 
@@ -43,12 +44,16 @@ export const documentaryMedia: Record<string, string | null> = {
 };
 
 export const documentaryAudio: AudioManifest = {
-  /** Global electronic soundtrack URL (e.g. '/audio/techtots-wrapped-score.mp3') */
+  /** AI-generated instrumental soundtrack sections (Base44 music generation, no vocals) */
   defaultScoreUrl: null,
 
-  /** Optional per-chapter electronic track overrides */
+  /**
+   * Per-mood score overrides. `opening` uses the generated instrumental track;
+   * moods left as `null` play the built-in electronic groove engine so the film
+   * always has a continuous instrumental score.
+   */
   actScoreUrls: {
-    opening: null,
+    opening: '/assets/audio/score/opening.mp3',
     easter: null,
     techverse: null,
     frostforge: null,
@@ -59,34 +64,94 @@ export const documentaryAudio: AudioManifest = {
     beyond: null,
     reflection: null,
     vision: null,
-    finale: null,
+    finale: '/assets/audio/score/opening.mp3',
   },
 
-  /** Per-scene narrator voice-over audio recordings (matching scenes in filmScript.ts) */
+  /**
+   * AI-generated narrator audio (Base44 speech generation, voice: spark).
+   * Generated once and stored as static files — reused on every playback.
+   */
   sceneNarrationUrls: {
-    'scene-1-idea': null,
-    'scene-1-snapshot': null,
-    'scene-2-easter': null,
-    'scene-2-techverse': null,
-    'scene-2-frostforge': null,
-    'scene-3-programmes': null,
-    'scene-3-days': null,
-    'scene-3-split': null,
-    'scene-3-community': null,
-    'scene-3-certificates': null,
-    'scene-4-opening': null,
-    'scene-4-martha': null,
-    'scene-4-temple': null,
-    'scene-4-trinity': null,
-    'scene-4-collective': null,
-    'scene-5-ryan': null,
-    'scene-5-mel': null,
-    'scene-6-behind': null,
-    'scene-6-techtotsgen': null,
-    'scene-7-achievement': null,
-    'scene-7-challenge': null,
-    'scene-8-expansion': null,
-    'scene-8-closing': null,
+    'scene-1-idea': '/assets/audio/narration/scene-1-idea.mp3',
+    'scene-1-snapshot': '/assets/audio/narration/scene-1-snapshot.mp3',
+    'scene-2-easter': '/assets/audio/narration/scene-2-easter.mp3',
+    'scene-2-techverse': '/assets/audio/narration/scene-2-techverse.mp3',
+    'scene-2-frostforge': '/assets/audio/narration/scene-2-frostforge.mp3',
+    'scene-3-programmes': '/assets/audio/narration/scene-3-programmes.mp3',
+    'scene-3-days': '/assets/audio/narration/scene-3-days.mp3',
+    'scene-3-split': '/assets/audio/narration/scene-3-split.mp3',
+    'scene-3-community': '/assets/audio/narration/scene-3-community.mp3',
+    'scene-3-certificates': '/assets/audio/narration/scene-3-certificates.mp3',
+    'scene-4-opening': '/assets/audio/narration/scene-4-opening.mp3',
+    'scene-4-martha': '/assets/audio/narration/scene-4-martha.mp3',
+    'scene-4-temple': '/assets/audio/narration/scene-4-temple.mp3',
+    'scene-4-trinity': '/assets/audio/narration/scene-4-trinity.mp3',
+    'scene-4-collective': '/assets/audio/narration/scene-4-collective.mp3',
+    'scene-5-ryan': '/assets/audio/narration/scene-5-ryan.mp3',
+    'scene-5-mel': '/assets/audio/narration/scene-5-mel.mp3',
+    'scene-6-behind': '/assets/audio/narration/scene-6-behind.mp3',
+    'scene-6-techtotsgen': '/assets/audio/narration/scene-6-techtotsgen.mp3',
+    'scene-7-achievement': '/assets/audio/narration/scene-7-achievement.mp3',
+    'scene-7-challenge': '/assets/audio/narration/scene-7-challenge.mp3',
+    'scene-8-expansion': '/assets/audio/narration/scene-8-expansion.mp3',
+    'scene-8-closing': '/assets/audio/narration/scene-8-closing.mp3',
+  },
+
+  /** Measured raw duration of each stored narration MP3 (seconds) */
+  sceneNarrationDurationsSec: {
+    'scene-1-idea': 10.32,
+    'scene-1-snapshot': 6.71,
+    'scene-2-easter': 12.04,
+    'scene-2-techverse': 11.55,
+    'scene-2-frostforge': 20.82,
+    'scene-3-programmes': 2.85,
+    'scene-3-days': 2.77,
+    'scene-3-split': 8.75,
+    'scene-3-community': 5.54,
+    'scene-3-certificates': 6.66,
+    'scene-4-opening': 4.62,
+    'scene-4-martha': 15.49,
+    'scene-4-temple': 14.97,
+    'scene-4-trinity': 13.53,
+    'scene-4-collective': 11.02,
+    'scene-5-ryan': 9.9,
+    'scene-5-mel': 12.51,
+    'scene-6-behind': 9.59,
+    'scene-6-techtotsgen': 10.97,
+    'scene-7-achievement': 8.05,
+    'scene-7-challenge': 5.72,
+    'scene-8-expansion': 8.05,
+    'scene-8-closing': 11.08,
+  },
+
+  /**
+   * Pacing multiplier per clip. Newly generated clips play at natural speed;
+   * older longer clips are tightened slightly so the film fits 4 minutes.
+   */
+  sceneNarrationSpeeds: {
+    'scene-1-idea': 1,
+    'scene-1-snapshot': 1,
+    'scene-2-easter': 1,
+    'scene-2-techverse': 1,
+    'scene-3-programmes': 1,
+    'scene-3-days': 1,
+    'scene-2-frostforge': 1.08,
+    'scene-3-split': 1.08,
+    'scene-3-community': 1.08,
+    'scene-3-certificates': 1.08,
+    'scene-4-opening': 1.08,
+    'scene-4-martha': 1.08,
+    'scene-4-temple': 1.08,
+    'scene-4-trinity': 1.08,
+    'scene-4-collective': 1.08,
+    'scene-5-ryan': 1.08,
+    'scene-5-mel': 1.08,
+    'scene-6-behind': 1.08,
+    'scene-6-techtotsgen': 1.08,
+    'scene-7-achievement': 1.08,
+    'scene-7-challenge': 1.08,
+    'scene-8-expansion': 1.08,
+    'scene-8-closing': 1.08,
   },
 
   /** Optional authentic team interviews or real programme clips */
@@ -98,8 +163,11 @@ export const documentaryAudio: AudioManifest = {
     'clip-beyond': null,
   },
 
-  /** Automatically dips background music to this fraction while narrator or speech plays */
-  narrationDuckFactor: 0.34,
+  /** Narrator identity shown in the audio panel */
+  narratorVoiceName: 'Spark · AI narrator',
 
-  initialVolume: 0.44,
+  /** Automatically dips background music to this fraction while narrator or speech plays */
+  narrationDuckFactor: 0.3,
+
+  initialVolume: 0.8,
 };

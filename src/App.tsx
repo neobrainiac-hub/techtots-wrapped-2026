@@ -26,6 +26,8 @@ export default function App() {
     activeScriptLine,
     isPaused,
     isSoundOn,
+    audioError,
+    isNarrationLoading,
     musicVolume,
     setMusicVolume,
     showCaptions,
@@ -44,6 +46,7 @@ export default function App() {
     toggleReducedMotion,
     startFilm,
     previewOpeningAudio,
+    retryAudio,
     toggleSound,
     togglePause,
     restartFilm,
@@ -74,6 +77,12 @@ export default function App() {
           chapterCount={chapters.length}
           isSoundOn={isSoundOn}
           reducedMotion={reducedMotion}
+          sparkFacts={[
+            '3 programmes · 15 days · 3 core team',
+            '20 · 30 · 6 participants across 2026',
+            '65+ community reach',
+            'Frostforge: Build with AI · Dec 16–19',
+          ]}
           onPlayFilm={startFilm}
           onPreviewAudio={() => void previewOpeningAudio()}
           onOpenChapters={() => {
@@ -132,6 +141,29 @@ export default function App() {
             }}
           />
         </>
+      )}
+
+      {/* Audio loading / playback problem notice */}
+      {phase !== 'premiere' && (audioError || isNarrationLoading) && (
+        audioError ? (
+          <button
+            type="button"
+            data-testid="audio-status-banner"
+            role="alert"
+            onClick={retryAudio}
+            className="fixed top-[calc(4.5rem+env(safe-area-inset-top))] left-1/2 z-50 w-[min(92vw,26rem)] -translate-x-1/2 cursor-pointer border border-[#FF7A6B]/45 bg-[#2A0B0B]/92 px-3 py-2 text-center text-[11px] leading-relaxed text-[#FFE3DE] backdrop-blur-md transition-colors hover:bg-[#3A1010]/95 sm:text-xs"
+          >
+            {audioError}
+          </button>
+        ) : (
+          <div
+            data-testid="audio-status-banner"
+            role="status"
+            className="pointer-events-none fixed top-[calc(4.5rem+env(safe-area-inset-top))] left-1/2 z-50 w-[min(92vw,26rem)] -translate-x-1/2 border border-[#A9C4FF]/25 bg-[#050B1F]/88 px-3 py-2 text-center text-[11px] leading-relaxed text-[#DCE7FF] backdrop-blur-md sm:text-xs"
+          >
+            Preparing narration…
+          </div>
+        )
       )}
 
       {/* Audio & Narration Settings Popover */}
