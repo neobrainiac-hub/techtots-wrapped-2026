@@ -64,7 +64,7 @@ export const documentaryAudio: AudioManifest = {
     beyond: null,
     reflection: null,
     vision: null,
-    finale: null,
+    finale: '/assets/audio/score/opening.mp3',
   },
 
   /**
@@ -97,6 +97,63 @@ export const documentaryAudio: AudioManifest = {
     'scene-8-closing': '/assets/audio/narration/scene-8-closing.mp3',
   },
 
+  /** Measured raw duration of each stored narration MP3 (seconds) */
+  sceneNarrationDurationsSec: {
+    'scene-1-idea': 10.32,
+    'scene-1-snapshot': 6.71,
+    'scene-2-easter': 12.04,
+    'scene-2-techverse': 11.55,
+    'scene-2-frostforge': 20.82,
+    'scene-3-programmes': 2.85,
+    'scene-3-days': 2.77,
+    'scene-3-split': 8.75,
+    'scene-3-community': 5.54,
+    'scene-3-certificates': 6.66,
+    'scene-4-opening': 4.62,
+    'scene-4-martha': 15.49,
+    'scene-4-temple': 14.97,
+    'scene-4-trinity': 13.53,
+    'scene-4-collective': 11.02,
+    'scene-5-ryan': 9.9,
+    'scene-5-mel': 12.51,
+    'scene-6-behind': 9.59,
+    'scene-6-techtotsgen': 10.97,
+    'scene-7-achievement': 8.05,
+    'scene-7-challenge': 5.72,
+    'scene-8-expansion': 8.05,
+    'scene-8-closing': 11.08,
+  },
+
+  /**
+   * Pacing multiplier per clip. Newly generated clips play at natural speed;
+   * older longer clips are tightened slightly so the film fits 4 minutes.
+   */
+  sceneNarrationSpeeds: {
+    'scene-1-idea': 1,
+    'scene-1-snapshot': 1,
+    'scene-2-easter': 1,
+    'scene-2-techverse': 1,
+    'scene-3-programmes': 1,
+    'scene-3-days': 1,
+    'scene-2-frostforge': 1.08,
+    'scene-3-split': 1.08,
+    'scene-3-community': 1.08,
+    'scene-3-certificates': 1.08,
+    'scene-4-opening': 1.08,
+    'scene-4-martha': 1.08,
+    'scene-4-temple': 1.08,
+    'scene-4-trinity': 1.08,
+    'scene-4-collective': 1.08,
+    'scene-5-ryan': 1.08,
+    'scene-5-mel': 1.08,
+    'scene-6-behind': 1.08,
+    'scene-6-techtotsgen': 1.08,
+    'scene-7-achievement': 1.08,
+    'scene-7-challenge': 1.08,
+    'scene-8-expansion': 1.08,
+    'scene-8-closing': 1.08,
+  },
+
   /** Optional authentic team interviews or real programme clips */
   voiceClipUrls: {
     'clip-easter': null,
@@ -110,7 +167,7 @@ export const documentaryAudio: AudioManifest = {
   narratorVoiceName: 'Spark · AI narrator',
 
   /** Automatically dips background music to this fraction while narrator or speech plays */
-  narrationDuckFactor: 0.34,
+  narrationDuckFactor: 0.3,
 
   initialVolume: 0.8,
 };

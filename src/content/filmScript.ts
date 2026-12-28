@@ -5,6 +5,7 @@ import type {
   FilmScene,
 } from '../types/wrapped';
 import { brandAssets, documentaryAudio, documentaryMedia } from './mediaManifest';
+import { narrationLinesByScene } from './narrationScripts';
 
 /**
  * TECHTOTS WRAPPED 2026 — NARRATED CINEMATIC SCREENPLAY & TIMELINE
@@ -709,17 +710,76 @@ const RAW_SCENES: RawFilmScene[] = [
   },
 ];
 
+/** Hard runtime ceiling for the complete film (4 minutes). */
+const TARGET_RUNTIME_SEC = 239.8;
+/** Breathing room after each narration clip for visual pay-off and transitions. */
+const BASE_TAIL_SEC = 1.3;
+const MIN_TAIL_SEC = 0.45;
+
+function distributeLines(sceneId: string, speechDurationSec: number) {
+  const sources = narrationLinesByScene[sceneId] ?? [];
+  const lines = sources.length ? sources : [{ id: `${sceneId}-line`, text: '' }];
+  const gap = lines.length > 1 ? 0.08 : 0;
+  const weights = lines.map((l) => Math.max(12, l.text.length) + 8);
+  const totalWeight = weights.reduce((acc, w) => acc + w, 0);
+  const available = Math.max(0.4, speechDurationSec - gap * (lines.length - 1));
+  let cursor = 0.02;
+  return lines.map((line, index) => {
+    const dur = (available * weights[index]) / totalWeight;
+    const start = cursor;
+    const end = Math.min(speechDurationSec, start + dur);
+    cursor = end + gap;
+    return {
+      id: line.id,
+      text: line.text,
+      startOffsetSec: start,
+      endOffsetSec: end,
+    };
+  });
+}
+
 function compileTimeline(rawScenes: RawFilmScene[]): {
   scenes: FilmScene[];
   chapters: FilmChapterSummary[];
   totalDurationSec: number;
 } {
+  const durations = documentaryAudio.sceneNarrationDurationsSec ?? {};
+  const speeds = documentaryAudio.sceneNarrationSpeeds ?? {};
+
+  const prepared = rawScenes.map((scene) => {
+    const fallbackSpeech = Math.max(
+      2,
+      scene.scriptLines.reduce((max, l) => Math.max(max, l.endOffsetSec), 0)
+    );
+    const rawDurationSec = durations[scene.id] ?? fallbackSpeech;
+    const speed = speeds[scene.id] ?? 1;
+    return { scene, speechDurationSec: rawDurationSec / speed };
+  });
+
+  const speechTotal = prepared.reduce((acc, p) => acc + p.speechDurationSec, 0);
+  let tailSec = BASE_TAIL_SEC;
+  if (speechTotal + tailSec * prepared.length > TARGET_RUNTIME_SEC) {
+    tailSec = Math.max(MIN_TAIL_SEC, (TARGET_RUNTIME_SEC - speechTotal) / prepared.length);
+  }
+
+  const durationsSec = prepared.map((p) => p.speechDurationSec + tailSec);
+  const baseTotal = durationsSec.reduce((acc, d) => acc + d, 0);
+  // Let the closing frame breathe with music until the exact 4-minute finish.
+  durationsSec[durationsSec.length - 1] += Math.max(0, TARGET_RUNTIME_SEC - baseTotal);
+
   let cursor = 0;
-  const scenes: FilmScene[] = rawScenes.map((scene) => {
+  const scenes: FilmScene[] = prepared.map((p, index) => {
+    const durationSec = durationsSec[index];
     const startSec = cursor;
-    const endSec = cursor + scene.durationSec;
+    const endSec = cursor + durationSec;
     cursor = endSec;
-    return { ...scene, startSec, endSec };
+    return {
+      ...p.scene,
+      durationSec,
+      startSec,
+      endSec,
+      scriptLines: distributeLines(p.scene.id, p.speechDurationSec),
+    };
   });
 
   const chapterMap = new Map<ChapterId, FilmChapterSummary>();

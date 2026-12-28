@@ -2,6 +2,7 @@ import type {
   AudioManifest,
   DocumentaryMood,
   FilmScene,
+  SfxCueType,
   TimedScriptLine,
 } from '../types/wrapped';
 
@@ -261,6 +262,8 @@ class NarratedWrappedAudioEngine {
   private paused = false;
   private volume = 0.8;
   private lastError: string | null = null;
+  private cueCount = 0;
+  private lastCue: SfxCueType | null = null;
 
   configure(manifest: AudioManifest, volume?: number) {
     this.manifest = manifest;
@@ -619,13 +622,16 @@ class NarratedWrappedAudioEngine {
 
     this.stopCurrentBufferNode();
 
-    const safeOffset = Math.max(0, Math.min(buffer.duration - 0.05, offsetSec));
+    const speed = this.manifest?.sceneNarrationSpeeds?.[sceneId] ?? 1;
+    const effectiveDuration = buffer.duration / speed;
+    const safeOffset = Math.max(0, Math.min(effectiveDuration - 0.05, offsetSec));
     const src = ctx.createBufferSource();
     src.buffer = buffer;
+    src.playbackRate.value = speed;
     src.connect(this.speechGain);
 
     this.activeSpeechBuffer = buffer;
-    this.speechDurationSec = buffer.duration;
+    this.speechDurationSec = effectiveDuration;
     this.speechOffsetSec = safeOffset;
     this.speechStartCtxTime = ctx.currentTime - safeOffset;
     this.currentSpeechSource = src;
@@ -639,7 +645,7 @@ class NarratedWrappedAudioEngine {
       this.updateDucking();
     };
 
-    src.start(0, safeOffset);
+    src.start(0, Math.min(buffer.duration, safeOffset * speed));
     this.updateDucking();
   }
 
@@ -736,9 +742,11 @@ class NarratedWrappedAudioEngine {
         return;
       }
 
+      const speed = this.manifest?.sceneNarrationSpeeds?.[sceneId] ?? 1;
+      const effectiveDuration = buffer.duration / speed;
       const offsetSec =
         startProgressRatio > 0.02 && startProgressRatio < 0.92
-          ? buffer.duration * startProgressRatio
+          ? effectiveDuration * startProgressRatio
           : 0;
       this.startBufferPlayback(sceneId, buffer, offsetSec, epoch);
     } else {
@@ -779,6 +787,8 @@ class NarratedWrappedAudioEngine {
         this.currentSpeechSource && this.ctx ? this.ctx.currentTime - this.speechStartCtxTime : null,
       narrationDurationSec: this.speechDurationSec,
       ducking: this.isNarrationActive() && this.enabled && !this.paused,
+      cueCount: this.cueCount,
+      lastCue: this.lastCue,
       error: this.lastError,
     };
   }
@@ -1201,6 +1211,96 @@ class NarratedWrappedAudioEngine {
     gain.connect(this.sfxGain);
     osc.start(time);
     osc.stop(time + 0.26);
+  }
+
+  private cueTone(
+    freq: number,
+    start: number,
+    duration: number,
+    level: number,
+    type: OscillatorType = 'sine',
+    endFreq?: number
+  ) {
+    if (!this.ctx || !this.sfxGain) return;
+    const osc = this.ctx.createOscillator();
+    const gain = this.ctx.createGain();
+    osc.type = type;
+    osc.frequency.setValueAtTime(freq, start);
+    if (endFreq) osc.frequency.exponentialRampToValueAtTime(endFreq, start + duration);
+    gain.gain.setValueAtTime(0.0001, start);
+    gain.gain.linearRampToValueAtTime(level, start + 0.012);
+    gain.gain.exponentialRampToValueAtTime(0.0001, start + duration);
+    osc.connect(gain);
+    gain.connect(this.sfxGain);
+    osc.start(start);
+    osc.stop(start + duration + 0.02);
+  }
+
+  /** Subtle, tasteful sound effects synced to reveals, counters and transitions. */
+  triggerCue(cue: SfxCueType) {
+    if (!this.enabled || this.paused) return;
+    const ctx = this.ensureContext();
+    if (!ctx || !this.sfxGain) return;
+    this.cueCount += 1;
+    this.lastCue = cue;
+    const now = ctx.currentTime + 0.005;
+
+    if (cue === 'pop') {
+      this.cueTone(420, now, 0.11, 0.075, 'sine', 760);
+      return;
+    }
+    if (cue === 'tick') {
+      this.cueTone(1180, now, 0.045, 0.045, 'triangle', 900);
+      return;
+    }
+    if (cue === 'chime') {
+      this.cueTone(880, now, 0.34, 0.05, 'sine');
+      this.cueTone(1320, now + 0.07, 0.4, 0.045, 'sine');
+      return;
+    }
+    if (cue === 'sparkle') {
+      [1046, 1318, 1568, 2093].forEach((freq, idx) => {
+        this.cueTone(freq, now + idx * 0.05, 0.24, 0.04, 'sine');
+      });
+      return;
+    }
+    if (cue === 'impact') {
+      this.cueTone(150, now, 0.28, 0.16, 'sine', 46);
+      if (this.noiseBuffer) {
+        const src = ctx.createBufferSource();
+        src.buffer = this.noiseBuffer;
+        const bp = ctx.createBiquadFilter();
+        bp.type = 'bandpass';
+        bp.frequency.setValueAtTime(1600, now);
+        const g = ctx.createGain();
+        g.gain.setValueAtTime(0.06, now);
+        g.gain.exponentialRampToValueAtTime(0.0001, now + 0.18);
+        src.connect(bp);
+        bp.connect(g);
+        g.connect(this.sfxGain);
+        src.start(now);
+        src.stop(now + 0.2);
+      }
+      return;
+    }
+    // whoosh
+    if (!this.noiseBuffer) return;
+    const src = ctx.createBufferSource();
+    src.buffer = this.noiseBuffer;
+    const bp = ctx.createBiquadFilter();
+    bp.type = 'bandpass';
+    bp.Q.setValueAtTime(1.6, now);
+    bp.frequency.setValueAtTime(380, now);
+    bp.frequency.exponentialRampToValueAtTime(2400, now + 0.3);
+    const g = ctx.createGain();
+    g.gain.setValueAtTime(0.0001, now);
+    g.gain.linearRampToValueAtTime(0.07, now + 0.1);
+    g.gain.exponentialRampToValueAtTime(0.0001, now + 0.34);
+    src.connect(bp);
+    bp.connect(g);
+    g.connect(this.sfxGain);
+    src.start(now);
+    src.stop(now + 0.36);
   }
 }
 

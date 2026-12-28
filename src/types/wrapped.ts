@@ -206,6 +206,10 @@ export interface AudioManifest {
   actScoreUrls: Partial<Record<DocumentaryMood, string | null>>;
   /** Per-scene studio narrator audio URLs keyed by FilmScene.id */
   sceneNarrationUrls: Record<string, string | null>;
+  /** Measured raw duration of each narration MP3 in seconds */
+  sceneNarrationDurationsSec?: Record<string, number>;
+  /** Playback speed multiplier per narration clip (used to tighten pacing) */
+  sceneNarrationSpeeds?: Record<string, number>;
   /** Optional authentic human voice / interview clips keyed by FilmScene.voiceClipId */
   voiceClipUrls: Record<string, string | null>;
   /** Label for the AI narrator shown in the audio panel */
@@ -214,6 +218,8 @@ export interface AudioManifest {
   narrationDuckFactor: number;
   initialVolume: number;
 }
+
+export type SfxCueType = 'pop' | 'whoosh' | 'chime' | 'sparkle' | 'tick' | 'impact';
 
 export interface FilmExperienceContent {
   brand: BrandConfig;

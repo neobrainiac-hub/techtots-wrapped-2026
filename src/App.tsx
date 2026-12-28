@@ -77,6 +77,12 @@ export default function App() {
           chapterCount={chapters.length}
           isSoundOn={isSoundOn}
           reducedMotion={reducedMotion}
+          sparkFacts={[
+            '3 programmes · 15 days · 3 core team',
+            '20 · 30 · 6 participants across 2026',
+            '65+ community reach',
+            'Frostforge: Build with AI · Dec 16–19',
+          ]}
           onPlayFilm={startFilm}
           onPreviewAudio={() => void previewOpeningAudio()}
           onOpenChapters={() => {

@@ -1,4 +1,4 @@
-import { Play, Volume2, VolumeX } from 'lucide-react';
+import { Play, Sparkles, Volume2, VolumeX } from 'lucide-react';
 import { useEffect, useState } from 'react';
 import type { BrandConfig, TileHighlightRegion } from '../types/wrapped';
 import { YearTileMatrix } from './YearTileMatrix';
@@ -9,6 +9,7 @@ interface OpeningPremiereProps {
   chapterCount: number;
   isSoundOn: boolean;
   reducedMotion: boolean;
+  sparkFacts: string[];
   onPlayFilm: () => void;
   onPreviewAudio: () => void;
   onOpenChapters: () => void;
@@ -24,8 +25,9 @@ const PREMIERE_TILES: TileHighlightRegion = {
 };
 
 function formatRuntime(sec: number): string {
-  const m = Math.floor(sec / 60);
-  const s = Math.round(sec % 60);
+  const total = Math.round(sec);
+  const m = Math.floor(total / 60);
+  const s = total % 60;
   return `${String(m).padStart(2, '0')}:${String(s).padStart(2, '0')}`;
 }
 
@@ -35,11 +37,14 @@ export function OpeningPremiere({
   chapterCount,
   isSoundOn,
   reducedMotion,
+  sparkFacts,
   onPlayFilm,
   onPreviewAudio,
   onOpenChapters,
 }: OpeningPremiereProps) {
   const [assembled, setAssembled] = useState(reducedMotion);
+  const [sparkIndex, setSparkIndex] = useState(0);
+  const [sparkTaps, setSparkTaps] = useState(0);
 
   useEffect(() => {
     if (reducedMotion) {
@@ -135,8 +140,33 @@ export function OpeningPremiere({
           ))}
         </div>
 
+        {/* Playful opening interaction — tap to reveal a 2026 spark */}
+        {sparkFacts.length > 0 && (
+          <button
+            type="button"
+            data-testid="spark-fact-button"
+            onClick={() => {
+              setSparkIndex((i) => (i + 1) % sparkFacts.length);
+              setSparkTaps((t) => t + 1);
+            }}
+            className="animate-kinetic-rise-late group relative mt-6 inline-flex min-h-[44px] items-center gap-2.5 border border-[#C9F26B]/45 bg-[#C9F26B]/10 px-4 py-2 text-xs font-semibold text-[#F8FAFF] transition-all duration-300 hover:border-[#C9F26B] hover:bg-[#C9F26B]/20 sm:mt-8 sm:text-sm"
+            aria-label="Tap to reveal a 2026 highlight"
+          >
+            <Sparkles
+              className={`h-4 w-4 shrink-0 text-[#C9F26B] ${sparkTaps > 0 ? 'animate-tt-wiggle' : ''}`}
+              aria-hidden="true"
+            />
+            <span key={sparkIndex} className="animate-tt-pop whitespace-nowrap">
+              {sparkFacts[sparkIndex]}
+            </span>
+            <span className="hidden text-[10px] font-medium tracking-[0.12em] text-[#A9C4FF]/70 uppercase sm:inline">
+              · tap again
+            </span>
+          </button>
+        )}
+
         {/* Primary Premiere Action */}
-        <div className="animate-kinetic-rise-late mt-7 flex w-full max-w-md flex-col items-stretch justify-center gap-3 sm:mt-10 sm:w-auto sm:max-w-none sm:flex-row sm:items-center sm:gap-4">
+        <div className="animate-kinetic-rise-late mt-6 flex w-full max-w-md flex-col items-stretch justify-center gap-3 sm:mt-8 sm:w-auto sm:max-w-none sm:flex-row sm:items-center sm:gap-4">
           <button
             type="button"
             onClick={onPlayFilm}
