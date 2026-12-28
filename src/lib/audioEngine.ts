@@ -1,4 +1,9 @@
-import type { AudioManifest, DocumentaryMood, TimedScriptLine } from '../types/wrapped';
+import type {
+  AudioManifest,
+  DocumentaryMood,
+  FilmScene,
+  TimedScriptLine,
+} from '../types/wrapped';
 
 /**
  * TechTots Wrapped 2026 — Narrated Audio & Spotify Wrapped Groove Mixing Engine
@@ -6,15 +11,12 @@ import type { AudioManifest, DocumentaryMood, TimedScriptLine } from '../types/w
  * 1. Background Music Layer: Uses `actScoreUrls[mood]` / `defaultScoreUrl` when supplied,
  *    or drives a built-in Spotify Wrapped electronic groove engine (kick, snare/clap,
  *    hi-hats, funky synth basslines, chord stabs, melodic plucks, risers, drops).
- * 2. Narrator Speech Layer: Automatically generates & streams natural spoken narration
- *    via server-side Gemini Neural TTS (`/api/tts`), caches & prefetches upcoming scenes,
- *    and routes playback through Web Audio GainNodes so music ducking and volume control
- *    work cleanly across desktop and mobile browsers (including iOS Safari).
- * 3. Explicit Fallback: If `/api/tts` returns an error (e.g., missing GEMINI_API_KEY),
- *    surfaces the setup reason in Audio Settings and engages a tested, consistent-voice
- *    browser SpeechSynthesis fallback rather than failing silently.
- * 4. Automatic Ducking: Smoothly lowers background music while narration speaks and
- *    restores energy during pauses, transitions, and unvoiced musical beats.
+ * 2. Batched Neural TTS Layer: Synthesizes all 8 chapters in 5 disk-cached batch calls via
+ *    `/api/tts/batch` + `/api/tts` with dual-model failover (`gemini-3.8-flash-lite-tts` ->
+ *    `gemini-3.8-flash-tts`), routing through Web Audio GainNodes for cross-device ducking.
+ * 3. Watchdog-Guarded SpeechSynthesis Fallback: Primed synchronously on Play click,
+ *    uses a single locked English voice, guards Chrome's 15s timeout & cancel race, and
+ *    keeps speaking through to Chapter 08 if cloud TTS quota is temporarily unavailable.
  */
 
 export type TtsEngineMode = 'gemini' | 'custom' | 'browser-fallback' | 'unavailable';
@@ -253,10 +255,12 @@ class NarratedWrappedAudioEngine {
   private scoreAudio: HTMLAudioElement | null = null;
   private currentScoreSrc: string | null = null;
 
-  // TTS buffers and runtime state
+  // TTS buffers, batch queue, and runtime state
   private rawWavCache = new Map<string, ArrayBuffer>();
   private decodedSpeechCache = new Map<string, AudioBuffer>();
   private inFlightFetch = new Map<string, Promise<ArrayBuffer | null>>();
+  private batchPromiseBySceneId = new Map<string, Promise<boolean>>();
+  private warmupStarted = false;
 
   private currentSpeechSource: AudioBufferSourceNode | null = null;
   private activeSpeechBuffer: AudioBuffer | null = null;
@@ -267,12 +271,17 @@ class NarratedWrappedAudioEngine {
   private loadingSceneId: string | null = null;
   private completedSceneId: string | null = null;
 
-  // Browser speechSynthesis fallback state
+  // Browser speechSynthesis fallback state & Chrome timers
   private fallbackLines: TimedScriptLine[] = [];
   private fallbackLineIdx: number | null = null;
   private fallbackVoice: SpeechSynthesisVoice | null = null;
   private fallbackSpeaking = false;
   private fallbackActiveEpoch = 0;
+  private fallbackTimerId: number | null = null;
+  private fallbackWatchdogId: number | null = null;
+  private fallbackKeepaliveId: number | null = null;
+  private voicesListenerRegistered = false;
+  private speechSynthPrimed = false;
 
   private playbackEpoch = 0;
   private ttsEngineMode: TtsEngineMode = 'gemini';
@@ -289,7 +298,30 @@ class NarratedWrappedAudioEngine {
     if (typeof volume === 'number') {
       this.volume = Math.max(0, Math.min(1, volume));
     }
+    this.registerVoicesListener();
     this.applyVolume();
+  }
+
+  private registerVoicesListener() {
+    if (
+      this.voicesListenerRegistered ||
+      typeof window === 'undefined' ||
+      !('speechSynthesis' in window)
+    ) {
+      return;
+    }
+    this.voicesListenerRegistered = true;
+    const refreshVoice = () => {
+      if (!this.fallbackVoice) {
+        this.fallbackVoice = pickConsistentEnglishVoice();
+      }
+    };
+    refreshVoice();
+    try {
+      window.speechSynthesis.addEventListener('voiceschanged', refreshVoice);
+    } catch {
+      // Safari legacy browser fallback
+    }
   }
 
   async checkServerTtsHealth(): Promise<void> {
@@ -303,8 +335,79 @@ class NarratedWrappedAudioEngine {
         this.ttsEngineMode = 'browser-fallback';
       }
     } catch {
-      // Ignore network check error during early boot
+      // Ignore early boot error
     }
+  }
+
+  /**
+   * Groups all 23 scenes into 5 clean batches so the ENTIRE 8-chapter documentary
+   * synthesizes in at most 5 Gemini TTS requests total and persists to server disk cache.
+   */
+  prepareAllBatches(scenes: FilmScene[]) {
+    if (this.warmupStarted || scenes.length === 0) return;
+    this.warmupStarted = true;
+
+    const chunks: FilmScene[][] = [];
+    const batchSize = 5;
+    for (let i = 0; i < scenes.length; i += batchSize) {
+      chunks.push(scenes.slice(i, i + batchSize));
+    }
+
+    let chain: Promise<void> = Promise.resolve();
+    let uncachedCount = 0;
+
+    chunks.forEach((group) => {
+      const items = group
+        .map((s) => ({
+          sceneId: s.id,
+          text: buildNarrationPromptText(s.scriptLines),
+        }))
+        .filter((it) => it.text.length > 0);
+
+      if (items.length === 0) return;
+
+      let resolveBatch!: (ok: boolean) => void;
+      const batchPromise = new Promise<boolean>((resolve) => {
+        resolveBatch = resolve;
+      });
+      items.forEach((it) => this.batchPromiseBySceneId.set(it.sceneId, batchPromise));
+
+      chain = chain.then(async () => {
+        if (uncachedCount >= 2) {
+          await new Promise((resolve) => window.setTimeout(resolve, 21000));
+        }
+        const controller = new AbortController();
+        const timeoutId = window.setTimeout(() => controller.abort(), 48000);
+        try {
+          const res = await fetch('/api/tts/batch', {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify({ items }),
+            signal: controller.signal,
+          });
+          if (!res.ok) {
+            try {
+              const payload = (await res.json()) as { error?: string };
+              if (payload?.error) this.lastTtsError = payload.error;
+            } catch {
+              // noop
+            }
+            uncachedCount += 1;
+            resolveBatch(false);
+            return;
+          }
+          const data = (await res.json()) as { cached?: boolean };
+          if (!data?.cached) {
+            uncachedCount += 1;
+          }
+          resolveBatch(true);
+        } catch {
+          resolveBatch(false);
+        } finally {
+          window.clearTimeout(timeoutId);
+        }
+      });
+    });
   }
 
   getSpeechSnapshot(sceneId?: string): SpeechProgressSnapshot {
@@ -395,7 +498,6 @@ class NarratedWrappedAudioEngine {
         );
       }
       if (this.speechGain && this.enabled && !this.paused) {
-        // Keep narrator crisp and comfortably legible over ducked music
         const voiceLevel = this.volume <= 0.01 ? 0.0001 : Math.min(1.0, this.volume * 1.45 + 0.14);
         this.speechGain.gain.setTargetAtTime(voiceLevel, this.ctx.currentTime, 0.06);
       }
@@ -448,11 +550,31 @@ class NarratedWrappedAudioEngine {
   }
 
   /**
-   * Synchronously unlocks Web Audio inside user click gestures so async TTS fetches
-   * play smoothly on desktop, Chrome Android, and iOS Safari.
+   * Synchronously unlocks Web Audio & primes browser SpeechSynthesis inside the Play gesture
+   * so async audio and fallback speech both work seamlessly across all 8 chapters.
    */
   unlockAudioContext() {
     this.ensureContext();
+    this.registerVoicesListener();
+    if (
+      !this.speechSynthPrimed &&
+      typeof window !== 'undefined' &&
+      'speechSynthesis' in window &&
+      typeof SpeechSynthesisUtterance !== 'undefined'
+    ) {
+      this.speechSynthPrimed = true;
+      try {
+        if (!this.fallbackVoice) {
+          this.fallbackVoice = pickConsistentEnglishVoice();
+        }
+        const prime = new SpeechSynthesisUtterance(' ');
+        prime.volume = 0;
+        prime.rate = 2;
+        window.speechSynthesis.speak(prime);
+      } catch {
+        // Ignore if synthesis restricted
+      }
+    }
   }
 
   async setEnabled(
@@ -512,6 +634,7 @@ class NarratedWrappedAudioEngine {
     }
 
     if (this.fallbackSpeaking && typeof window !== 'undefined' && 'speechSynthesis' in window) {
+      this.clearFallbackTimers();
       try {
         window.speechSynthesis.pause();
       } catch {
@@ -545,6 +668,7 @@ class NarratedWrappedAudioEngine {
       if (typeof window !== 'undefined' && 'speechSynthesis' in window) {
         if (window.speechSynthesis.paused) {
           window.speechSynthesis.resume();
+          this.startFallbackKeepalive();
         } else if (!window.speechSynthesis.speaking) {
           const startIdx = this.fallbackLineIdx ?? 0;
           this.speakWithBrowserFallback(
@@ -571,6 +695,8 @@ class NarratedWrappedAudioEngine {
   async prefetchSceneNarration(sceneId: string, scriptLines: TimedScriptLine[]) {
     if (!scriptLines.length) return;
     if (this.rawWavCache.has(sceneId) || this.decodedSpeechCache.has(sceneId)) return;
+    // Wait for batch warmup if scheduled instead of firing redundant single calls
+    if (this.batchPromiseBySceneId.has(sceneId)) return;
     void this.fetchSceneAudioBytes(sceneId, scriptLines);
   }
 
@@ -585,14 +711,24 @@ class NarratedWrappedAudioEngine {
     const text = buildNarrationPromptText(scriptLines);
     if (!customUrl && !text) return null;
 
+    // Await active batch promise if this scene is inside the batch warmup queue
+    if (!customUrl) {
+      const batchWait = this.batchPromiseBySceneId.get(sceneId);
+      if (batchWait) {
+        await batchWait;
+      }
+    }
+
     const cacheKey = customUrl ? `custom:${customUrl}` : `tts:${sceneId}`;
     const inflight = this.inFlightFetch.get(cacheKey);
     if (inflight) return inflight;
 
     const reqPromise = (async (): Promise<ArrayBuffer | null> => {
+      const controller = new AbortController();
+      const timeoutId = window.setTimeout(() => controller.abort(), 16000);
       try {
         if (customUrl) {
-          const res = await fetch(customUrl);
+          const res = await fetch(customUrl, { signal: controller.signal });
           if (!res.ok) throw new Error(`Custom audio failed (${res.status})`);
           const buf = await res.arrayBuffer();
           this.rawWavCache.set(sceneId, buf);
@@ -605,6 +741,7 @@ class NarratedWrappedAudioEngine {
           method: 'POST',
           headers: { 'Content-Type': 'application/json' },
           body: JSON.stringify({ sceneId, text }),
+          signal: controller.signal,
         });
 
         if (!res.ok) {
@@ -633,6 +770,7 @@ class NarratedWrappedAudioEngine {
           err instanceof Error ? err.message : 'Unable to reach TTS narration service.';
         return null;
       } finally {
+        window.clearTimeout(timeoutId);
         this.inFlightFetch.delete(cacheKey);
       }
     })();
@@ -685,12 +823,11 @@ class NarratedWrappedAudioEngine {
       this.completedSceneId = null;
       this.speechOffsetSec = 0;
 
-      // Optional authentic human recording override takes precedence if uploaded
       const customClipUrl = voiceClipId ? (this.manifest?.voiceClipUrls[voiceClipId] ?? null) : null;
       const effectiveUrl = this.manifest?.sceneNarrationUrls[sceneId] ?? customClipUrl;
 
       this.loadingSceneId = sceneId;
-      this.applyVolume(); // Gently duck right as narrator prepares to enter
+      this.applyVolume();
 
       let decoded = effectiveUrl ? undefined : this.decodedSpeechCache.get(sceneId);
       if (!decoded) {
@@ -730,7 +867,6 @@ class NarratedWrappedAudioEngine {
             : 0;
         this.startBufferPlayback(sceneId, decoded, offsetSec, epoch);
       } else {
-        // Explicitly engage browser SpeechSynthesis fallback (never fail silently to captions)
         const startLineIdx =
           startProgressRatio > 0.05
             ? Math.min(scriptLines.length - 1, Math.floor(startProgressRatio * scriptLines.length))
@@ -782,6 +918,40 @@ class NarratedWrappedAudioEngine {
     this.applyVolume();
   }
 
+  private clearFallbackTimers() {
+    if (this.fallbackTimerId !== null) {
+      window.clearTimeout(this.fallbackTimerId);
+      this.fallbackTimerId = null;
+    }
+    if (this.fallbackWatchdogId !== null) {
+      window.clearTimeout(this.fallbackWatchdogId);
+      this.fallbackWatchdogId = null;
+    }
+    if (this.fallbackKeepaliveId !== null) {
+      window.clearInterval(this.fallbackKeepaliveId);
+      this.fallbackKeepaliveId = null;
+    }
+  }
+
+  private startFallbackKeepalive() {
+    if (this.fallbackKeepaliveId !== null) {
+      window.clearInterval(this.fallbackKeepaliveId);
+    }
+    // Prevents Chrome from pausing SpeechSynthesis mid-utterance (~15s bug)
+    this.fallbackKeepaliveId = window.setInterval(() => {
+      if (typeof window === 'undefined' || !('speechSynthesis' in window)) return;
+      if (!this.fallbackSpeaking || this.paused) return;
+      if (window.speechSynthesis.speaking && !window.speechSynthesis.paused) {
+        try {
+          window.speechSynthesis.pause();
+          window.speechSynthesis.resume();
+        } catch {
+          // noop
+        }
+      }
+    }, 9500);
+  }
+
   private speakWithBrowserFallback(
     sceneId: string,
     lines: TimedScriptLine[],
@@ -802,7 +972,12 @@ class NarratedWrappedAudioEngine {
     this.ttsEngineMode = 'browser-fallback';
     this.fallbackLines = lines;
     this.fallbackActiveEpoch = epoch;
-    window.speechSynthesis.cancel();
+    this.clearFallbackTimers();
+
+    const needsDelay = window.speechSynthesis.speaking || window.speechSynthesis.pending;
+    if (needsDelay) {
+      window.speechSynthesis.cancel();
+    }
 
     if (!this.fallbackVoice) {
       this.fallbackVoice = pickConsistentEnglishVoice();
@@ -819,6 +994,7 @@ class NarratedWrappedAudioEngine {
       }
 
       if (idx >= lines.length) {
+        this.clearFallbackTimers();
         this.fallbackSpeaking = false;
         this.fallbackLineIdx = null;
         this.completedSceneId = sceneId;
@@ -836,6 +1012,18 @@ class NarratedWrappedAudioEngine {
       utterance.pitch = 1.0;
       utterance.volume = this.volume <= 0.01 ? 0 : Math.min(1, this.volume * 1.35 + 0.15);
 
+      let settled = false;
+      const advanceLine = () => {
+        if (settled) return;
+        settled = true;
+        if (this.fallbackWatchdogId !== null) {
+          window.clearTimeout(this.fallbackWatchdogId);
+          this.fallbackWatchdogId = null;
+        }
+        if (epoch !== this.playbackEpoch || this.paused) return;
+        speakIndex(idx + 1);
+      };
+
       utterance.onstart = () => {
         if (epoch !== this.playbackEpoch) return;
         this.fallbackSpeaking = true;
@@ -843,13 +1031,11 @@ class NarratedWrappedAudioEngine {
         this.applyVolume();
       };
 
-      utterance.onend = () => {
-        if (epoch !== this.playbackEpoch || this.paused) return;
-        speakIndex(idx + 1);
-      };
+      utterance.onend = advanceLine;
 
       utterance.onerror = (evt) => {
         if (evt.error === 'canceled' || evt.error === 'interrupted') return;
+        this.clearFallbackTimers();
         this.fallbackSpeaking = false;
         this.fallbackLineIdx = null;
         this.ttsEngineMode = 'unavailable';
@@ -858,13 +1044,25 @@ class NarratedWrappedAudioEngine {
         this.applyVolume();
       };
 
+      // Safety watchdog in case browser speech fails to emit `onend`
+      const estimatedMs = Math.max(7000, Math.round(line.text.length * 85) + 4500);
+      this.fallbackWatchdogId = window.setTimeout(advanceLine, estimatedMs);
+
       this.fallbackSpeaking = true;
       this.fallbackLineIdx = idx;
       this.applyVolume();
       window.speechSynthesis.speak(utterance);
+      this.startFallbackKeepalive();
     };
 
-    speakIndex(startIdx);
+    if (needsDelay) {
+      this.fallbackSpeaking = true;
+      this.fallbackLineIdx = startIdx;
+      this.applyVolume();
+      this.fallbackTimerId = window.setTimeout(() => speakIndex(startIdx), 55);
+    } else {
+      speakIndex(startIdx);
+    }
   }
 
   restartFilmAudio(mood: DocumentaryMood, sceneId?: string, scriptLines?: TimedScriptLine[]) {
@@ -899,11 +1097,14 @@ class NarratedWrappedAudioEngine {
   private stopSpeechAudioInternal(clearScene: boolean) {
     this.stopCurrentBufferNode();
     this.loadingSceneId = null;
+    this.clearFallbackTimers();
 
     if (typeof window !== 'undefined' && 'speechSynthesis' in window) {
       this.fallbackActiveEpoch += 1;
       try {
-        window.speechSynthesis.cancel();
+        if (window.speechSynthesis.speaking || window.speechSynthesis.pending) {
+          window.speechSynthesis.cancel();
+        }
       } catch {
         // noop
       }

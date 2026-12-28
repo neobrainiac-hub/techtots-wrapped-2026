@@ -113,7 +113,7 @@ export function useFilmPlayer({
   const speechDoneHoldUntilRef = useRef<number>(0);
   const wasSpeakingAtHoldRef = useRef<boolean>(false);
 
-  // Preload documentary photographs & warm up Scene 1 + Scene 2 TTS on mount
+  // Preload documentary photographs & synthesize all 8 chapters in 5 sequential batches
   useEffect(() => {
     if (typeof window === 'undefined') return;
     collectPreloadUrls().forEach((url) => {
@@ -121,12 +121,7 @@ export function useFilmPlayer({
       img.src = url;
     });
     void audioEngine.checkServerTtsHealth();
-    if (scenes[0]) {
-      void audioEngine.prefetchSceneNarration(scenes[0].id, scenes[0].scriptLines);
-    }
-    if (scenes[1]) {
-      void audioEngine.prefetchSceneNarration(scenes[1].id, scenes[1].scriptLines);
-    }
+    audioEngine.prepareAllBatches(scenes);
   }, [scenes]);
 
   // Configure continuous instrumental + narration audio mixer
