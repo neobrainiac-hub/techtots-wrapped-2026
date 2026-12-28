@@ -136,7 +136,7 @@ function RyanRecognition({
             className="font-display mt-0.5 text-[clamp(2.8rem,10vw,5.6rem)] leading-[0.86] font-semibold tracking-[-0.04em]"
             style={{ color: '#F8FAFF' }}
           >
-            RYAN RAPHEAL
+            RYAN
           </h2>
           <span
             className="font-display mt-2 inline-flex items-center gap-2 px-3 py-1.5 text-[clamp(0.85rem,2.6vw,1.2rem)] font-bold tracking-[0.06em] uppercase"
