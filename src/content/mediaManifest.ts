@@ -22,6 +22,9 @@ export const documentaryMedia: Record<string, string | null> = {
   'easter-boy-writing': '/assets/aistudio/h_5d03495d.jpeg',
   'easter-laptop-ai': '/assets/aistudio/WhatsApp_Image_2026-12-28_at_2.53.56_AM_22e2119f.jpeg',
 
+  // Easter Takeover contributor portrait (Darell's own photograph, unaltered)
+  'easter-darell': '/assets/aistudio/darell_portrait.jpeg',
+
   // Chapter 02 — TechVerse 2.0 (August 2026 · 7 days)
   'techverse-lead': '/assets/aistudio/WhatsApp_Image_2026-12-28_at_2.53.57_AM_1ff4a813.jpeg',
 
@@ -30,7 +33,7 @@ export const documentaryMedia: Record<string, string | null> = {
   'frostforge-desk': '/assets/aistudio/k_b0f3efed.jpeg',
   'frostforge-notes': '/assets/aistudio/c_22935816.jpeg',
 
-  // Chapter 04 — Core Team
+  // Chapter 04 — Core Contributors in 2026
   'team-martha': '/assets/aistudio/mar_42e47fb0.jpeg',
   'team-temple': '/assets/aistudio/tem_fc9981f9.jpeg',
   'team-trinity': '/assets/aistudio/tri_63c53d19.jpeg',
@@ -75,6 +78,7 @@ export const documentaryAudio: AudioManifest = {
     'scene-1-idea': '/assets/audio/narration/scene-1-idea.mp3',
     'scene-1-snapshot': '/assets/audio/narration/scene-1-snapshot.mp3',
     'scene-2-easter': '/assets/audio/narration/scene-2-easter.mp3',
+    'scene-2-darell': '/assets/audio/narration/scene-2-darell.mp3',
     'scene-2-techverse': '/assets/audio/narration/scene-2-techverse.mp3',
     'scene-2-frostforge': '/assets/audio/narration/scene-2-frostforge.mp3',
     'scene-3-programmes': '/assets/audio/narration/scene-3-programmes.mp3',
@@ -100,8 +104,9 @@ export const documentaryAudio: AudioManifest = {
   /** Measured raw duration of each stored narration MP3 (seconds) */
   sceneNarrationDurationsSec: {
     'scene-1-idea': 10.32,
-    'scene-1-snapshot': 6.71,
+    'scene-1-snapshot': 7.89,
     'scene-2-easter': 12.04,
+    'scene-2-darell': 11.56,
     'scene-2-techverse': 11.55,
     'scene-2-frostforge': 20.82,
     'scene-3-programmes': 2.85,
@@ -109,7 +114,7 @@ export const documentaryAudio: AudioManifest = {
     'scene-3-split': 8.75,
     'scene-3-community': 5.54,
     'scene-3-certificates': 6.66,
-    'scene-4-opening': 4.62,
+    'scene-4-opening': 4.5,
     'scene-4-martha': 15.49,
     'scene-4-temple': 14.97,
     'scene-4-trinity': 13.53,
@@ -132,6 +137,7 @@ export const documentaryAudio: AudioManifest = {
     'scene-1-idea': 1,
     'scene-1-snapshot': 1,
     'scene-2-easter': 1,
+    'scene-2-darell': 1,
     'scene-2-techverse': 1,
     'scene-3-programmes': 1,
     'scene-3-days': 1,

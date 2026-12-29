@@ -6,6 +6,9 @@
 export interface NarrationLineSource {
   id: string;
   text: string;
+  /** Measured position of this phrase in the raw clip (seconds). Estimated from text length when omitted. */
+  clipStartSec?: number;
+  clipEndSec?: number;
 }
 
 export const narrationLinesByScene: Record<string, NarrationLineSource[]> = {
@@ -15,13 +18,44 @@ export const narrationLinesByScene: Record<string, NarrationLineSource[]> = {
     { id: 's1-3', text: 'This is TechTots Wrapped 2026.' },
   ],
   'scene-1-snapshot': [
-    { id: 's1-4', text: 'Three programmes. Fifteen days. Three people in the core team.' },
-    { id: 's1-5', text: 'And countless moments of learning and discovery.' },
+    {
+      id: 's1-4',
+      text: 'Three programmes. Fifteen days. Three core contributors in 2026.',
+      clipStartSec: 0,
+      clipEndSec: 4.98,
+    },
+    {
+      id: 's1-5',
+      text: 'And countless moments of learning and discovery.',
+      clipStartSec: 5.44,
+      clipEndSec: 7.56,
+    },
   ],
   'scene-2-easter': [
     { id: 's2-e1', text: 'April. Easter Takeover. Four days of play, creation, and discovery.' },
     { id: 's2-e2', text: 'Video editing, web development, games built with AI.' },
     { id: 's2-e3', text: 'Because learning is better when it feels like fun.' },
+  ],
+  'scene-2-darell': [
+    {
+      id: 's2-d1',
+      text: 'And Easter Takeover had more hands behind it.',
+      clipStartSec: 0,
+      clipEndSec: 2.32,
+    },
+    { id: 's2-d2', text: 'A special mention to Darell,', clipStartSec: 3.06, clipEndSec: 4.34 },
+    {
+      id: 's2-d3',
+      text: 'who also contributed to making that experience happen.',
+      clipStartSec: 4.7,
+      clipEndSec: 7.24,
+    },
+    {
+      id: 's2-d4',
+      text: 'Every contribution has a place in the story of 2026.',
+      clipStartSec: 8.14,
+      clipEndSec: 11.3,
+    },
   ],
   'scene-2-techverse': [
     { id: 's2-t1', text: 'August. TechVerse 2.0 took us beyond the screens.' },
@@ -66,7 +100,7 @@ export const narrationLinesByScene: Record<string, NarrationLineSource[]> = {
     { id: 's3-7', text: 'and certificates awarded across all three programmes.' },
   ],
   'scene-4-opening': [
-    { id: 's4-1', text: 'And behind the TechTots experiences of 2026 was a core team of three.' },
+    { id: 's4-1', text: 'And behind the TechTots experiences of 2026 were three core contributors.' },
   ],
   'scene-4-martha': [
     {

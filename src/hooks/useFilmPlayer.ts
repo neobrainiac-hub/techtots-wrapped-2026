@@ -72,6 +72,10 @@ function resolveSpokenScriptLine(
     typeof snap.durationSec === 'number' &&
     snap.durationSec > 0
   ) {
+    const clipTimeSec = snap.currentTimeSec;
+    if (lines.every((l) => l.isMeasured)) {
+      return lines.filter((l) => clipTimeSec >= l.startOffsetSec).at(-1) ?? lines[0];
+    }
     const weights = lines.map((l) => Math.max(12, l.text.length) + 10);
     const totalWeight = weights.reduce((acc, w) => acc + w, 0);
     const targetWeight = (snap.currentTimeSec / snap.durationSec) * totalWeight;

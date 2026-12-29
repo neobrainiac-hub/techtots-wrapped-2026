@@ -1,4 +1,7 @@
+import { gsap } from 'gsap';
 import { X } from 'lucide-react';
+import { useCallback, useRef } from 'react';
+import { useGsapEntrance } from '../hooks/useGsapEntrance';
 import type {
   FilmChapterSummary,
   FilmExperienceContent,
@@ -34,11 +37,39 @@ export function YearExplorerOverlay({
   onReturnToPremiere,
   onToggleReducedMotion,
 }: YearExplorerOverlayProps) {
+  const overlayRef = useRef<HTMLDivElement>(null);
+
+  // GSAP chapter menu: the overlay fades up, then the cards step in.
+  const buildEntrance = useCallback((timeline: gsap.core.Timeline, root: HTMLElement) => {
+    const items = gsap.utils.toArray<HTMLElement>('[data-explorer-item]', root);
+
+    timeline.fromTo(
+      root,
+      { autoAlpha: 0 },
+      { autoAlpha: 1, duration: 0.32, ease: 'power2.out', clearProps: 'opacity,visibility' }
+    );
+    timeline.fromTo(
+      items,
+      { autoAlpha: 0, y: 18 },
+      {
+        autoAlpha: 1,
+        y: 0,
+        duration: 0.5,
+        stagger: 0.045,
+        clearProps: 'transform,opacity,visibility',
+      },
+      0.08
+    );
+  }, []);
+
+  useGsapEntrance(overlayRef, buildEntrance, { reducedMotion, playKey: isOpen });
+
   if (!isOpen) return null;
 
   return (
     <div
-      className="animate-subtle-fade fixed inset-0 z-50 flex flex-col bg-[#070B18]/97 text-[#F8FAFF] backdrop-blur-xl"
+      ref={overlayRef}
+      className="fixed inset-0 z-50 flex flex-col bg-[#070B18]/97 text-[#F8FAFF] backdrop-blur-xl"
       role="dialog"
       aria-modal="true"
       aria-label="TechTots Wrapped 2026 chapter explorer"
@@ -76,6 +107,7 @@ export function YearExplorerOverlay({
                 <button
                   key={ch.id}
                   type="button"
+                  data-explorer-item
                   onClick={() => onSelectChapter(idx)}
                   className={`group flex min-h-[108px] flex-col justify-between border p-4 text-left transition-transform duration-200 hover:-translate-y-0.5 sm:min-h-[144px] sm:p-5 ${
                     isCurrent
@@ -105,14 +137,17 @@ export function YearExplorerOverlay({
           </div>
 
           {/* 2026 Highlights Summary */}
-          <div className="mt-10 border border-white/14 bg-white/[0.03] p-5 sm:p-6">
+          <div
+            data-explorer-item
+            className="mt-10 border border-white/14 bg-white/[0.03] p-5 sm:p-6"
+          >
             <div className="flex flex-wrap items-baseline justify-between gap-2 border-b border-white/10 pb-3">
               <h3 className="font-display text-sm font-semibold text-[#F8FAFF]">
                 2026 at a Glance
               </h3>
               <span className="text-xs text-white/60">
                 {numbersSummary.totalProgrammes} major programmes · {numbersSummary.totalDays}{' '}
-                programme days · {numbersSummary.activeCoreTeam} active core team
+                programme days · {numbersSummary.activeCoreTeam} core contributors
               </span>
             </div>
             <div className="mt-5 grid grid-cols-2 gap-5 sm:grid-cols-4 sm:gap-6">
@@ -132,7 +167,10 @@ export function YearExplorerOverlay({
           </div>
 
           {/* Reduced Motion, Premiere Return & Shortcut Bar */}
-          <div className="mt-8 flex flex-col gap-5 border-t border-white/10 pt-6 text-xs text-white/65 sm:flex-row sm:items-center sm:justify-between">
+          <div
+            data-explorer-item
+            className="mt-8 flex flex-col gap-5 border-t border-white/10 pt-6 text-xs text-white/65 sm:flex-row sm:items-center sm:justify-between"
+          >
             <div className="flex flex-wrap items-center gap-x-4 gap-y-2">
               <span>Space play/pause</span>
               <span className="text-white/25" aria-hidden="true">·</span>

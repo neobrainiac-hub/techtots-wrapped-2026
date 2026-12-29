@@ -1,4 +1,6 @@
-import type { CSSProperties, ReactNode } from 'react';
+import { gsap } from 'gsap';
+import { useCallback, useLayoutEffect, useRef, type CSSProperties, type ReactNode } from 'react';
+import { useFilmTimeline } from '../../hooks/useFilmTimeline';
 import type { MediaSlot, SurfaceTheme } from '../../types/wrapped';
 
 export function lineStart(scene: { scriptLines: { startOffsetSec: number }[] }, index: number, fallback: number): number {
@@ -8,6 +10,15 @@ export function lineStart(scene: { scriptLines: { startOffsetSec: number }[] }, 
 export function lineEnd(scene: { scriptLines: { endOffsetSec: number }[] }, index: number, fallback: number): number {
   return scene.scriptLines[index]?.endOffsetSec ?? fallback;
 }
+
+const BEAT_HIDDEN: Record<'up' | 'down' | 'left' | 'right' | 'scale' | 'slam', gsap.TweenVars> = {
+  up: { y: 28 },
+  down: { y: -28 },
+  left: { x: -38, scale: 0.96 },
+  right: { x: 38, scale: 0.96 },
+  scale: { scale: 0.72, rotate: -3 },
+  slam: { scale: 1.5 },
+};
 
 interface BeatProps {
   at: number;
@@ -19,6 +30,7 @@ interface BeatProps {
   children: ReactNode;
 }
 
+/** Narration-timed reveal, animated by GSAP on the film clock. */
 export function Beat({
   at,
   elapsed,
@@ -28,27 +40,33 @@ export function Beat({
   style,
   children,
 }: BeatProps) {
-  const shown = reducedMotion || elapsed >= at;
-  const hiddenTransform =
-    from === 'left'
-      ? 'translate3d(-38px, 0, 0) scale(0.96)'
-      : from === 'right'
-        ? 'translate3d(38px, 0, 0) scale(0.96)'
-        : from === 'scale'
-          ? 'scale(0.72) rotate(-3deg)'
-          : from === 'slam'
-            ? 'scale(1.5)'
-            : from === 'down'
-              ? 'translate3d(0, -28px, 0)'
-              : 'translate3d(0, 28px, 0)';
+  const ref = useRef<HTMLDivElement>(null);
+
+  const build = useCallback(
+    (timeline: gsap.core.Timeline) => {
+      timeline.fromTo(
+        ref.current,
+        { autoAlpha: 0, filter: 'blur(6px)', ...BEAT_HIDDEN[from] },
+        {
+          autoAlpha: 1,
+          filter: 'blur(0px)',
+          x: 0,
+          y: 0,
+          scale: 1,
+          rotate: 0,
+          duration: 0.7,
+          ease: 'power3.out',
+        },
+        at
+      );
+    },
+    [at, from]
+  );
+
+  useFilmTimeline(ref, build, elapsed, reducedMotion);
+
   return (
-    <div
-      className={`beat ${shown ? '' : 'beat-out'} ${className}`}
-      style={{
-        transform: shown ? 'none' : hiddenTransform,
-        ...style,
-      }}
-    >
+    <div ref={ref} className={className} style={style}>
       {children}
     </div>
   );
@@ -85,28 +103,40 @@ export function PhotoCard({
   showCaption = false,
   onInspect,
 }: PhotoCardProps) {
-  const shown = reducedMotion || elapsed >= at;
+  const ref = useRef<HTMLElement>(null);
   const isLight = theme === 'light';
-  const hiddenTransform =
-    from === 'left'
-      ? 'translate3d(-60px, 20px, 0) rotate(-8deg) scale(0.92)'
-      : from === 'right'
-        ? 'translate3d(60px, 20px, 0) rotate(8deg) scale(0.92)'
-        : from === 'scale'
-          ? 'scale(0.68) rotate(-6deg)'
-          : 'translate3d(0, 44px, 0) rotate(6deg) scale(0.94)';
-  const drift = reducedMotion ? 0 : -Math.min(18, elapsed * parallax);
+
+  const build = useCallback(
+    (timeline: gsap.core.Timeline) => {
+      const tilt = from === 'left' ? -8 : from === 'right' ? 8 : from === 'scale' ? -6 : 6;
+      const dx = from === 'left' ? -60 : from === 'right' ? 60 : 0;
+      const dy = from === 'up' ? 44 : 20;
+
+      timeline.fromTo(
+        ref.current,
+        {
+          autoAlpha: 0,
+          x: dx,
+          y: dy,
+          rotate: rotate + tilt,
+          scale: from === 'scale' ? 0.68 : 0.94,
+        },
+        { autoAlpha: 1, x: 0, y: 0, rotate, scale: 1, duration: 0.85, ease: 'power3.out' },
+        at
+      );
+
+      // Slow parallax drift once the photograph has landed.
+      if (parallax > 0) {
+        timeline.to(ref.current, { y: -18, duration: 18 / parallax, ease: 'none' }, at + 0.85);
+      }
+    },
+    [at, from, rotate, parallax]
+  );
+
+  useFilmTimeline(ref, build, elapsed, reducedMotion);
 
   return (
-    <figure
-      className={`beat ${shown ? '' : 'beat-out'} ${className}`}
-      style={{
-        transform: shown
-          ? `rotate(${rotate}deg) translate3d(0, ${drift}px, 0)`
-          : hiddenTransform,
-        transitionDelay: `${Math.min(0.18, at * 0.04)}s`,
-      }}
-    >
+    <figure ref={ref} className={className}>
       <button
         type="button"
         onClick={() => slot.kind === 'image' && onInspect?.(slot)}
@@ -148,35 +178,72 @@ interface ConfettiProps {
   className?: string;
 }
 
+function confettiMotion(index: number) {
+  return {
+    dx: ((index * 37) % 140) - 70,
+    dy: 130 + ((index * 53) % 170),
+    rot: ((index * 97) % 540) - 270,
+  };
+}
+
 export function Confetti({ active, count = 18, colors, className = '' }: ConfettiProps) {
+  const ref = useRef<HTMLDivElement>(null);
+
+  useLayoutEffect(() => {
+    const pieces = ref.current?.querySelectorAll<HTMLElement>('.confetti-piece');
+    if (!active || !pieces?.length) return;
+
+    const reduce = window.matchMedia('(prefers-reduced-motion: reduce)').matches;
+    const tweens: gsap.core.Tween[] = [];
+
+    pieces.forEach((piece, index) => {
+      const { dx, dy, rot } = confettiMotion(index);
+      if (reduce) {
+        gsap.set(piece, { opacity: 0 });
+        return;
+      }
+      tweens.push(
+        gsap.fromTo(
+          piece,
+          { x: 0, y: 0, rotate: 0, opacity: 1 },
+          {
+            x: dx,
+            y: dy,
+            rotate: rot,
+            opacity: 0,
+            duration: 1.7,
+            delay: (index % 6) * 0.05,
+            ease: 'power2.in',
+          }
+        )
+      );
+    });
+
+    return () => tweens.forEach((tween) => tween.kill());
+  }, [active, count]);
+
   if (!active) return null;
+
   return (
-    <div className={`pointer-events-none absolute inset-0 overflow-hidden ${className}`} aria-hidden="true">
+    <div
+      ref={ref}
+      className={`pointer-events-none absolute inset-0 overflow-hidden ${className}`}
+      aria-hidden="true"
+    >
       {Array.from({ length: count }).map((_, i) => {
-        const left = (i * 19 + 7) % 100;
-        const top = (i * 31 + 11) % 55;
-        const dx = ((i * 37) % 140) - 70;
-        const dy = 130 + ((i * 53) % 170);
-        const rot = ((i * 97) % 540) - 270;
         const size = 6 + (i % 4) * 2;
         return (
           <span
             key={i}
-            className="absolute block"
-            style={
-              {
-                left: `${left}%`,
-                top: `${top}%`,
-                width: `${size}px`,
-                height: `${size * (i % 2 ? 1 : 0.45)}px`,
-                backgroundColor: colors[i % colors.length],
-                borderRadius: i % 3 === 0 ? '50%' : '1px',
-                '--tt-dx': `${dx}px`,
-                '--tt-dy': `${dy}px`,
-                '--tt-rot': `${rot}deg`,
-                animation: `tt-confetti 1.7s cubic-bezier(0.2, 0.7, 0.3, 1) ${(i % 6) * 0.05}s both`,
-              } as CSSProperties
-            }
+            className="confetti-piece absolute block"
+            style={{
+              left: `${(i * 19 + 7) % 100}%`,
+              top: `${(i * 31 + 11) % 55}%`,
+              width: `${size}px`,
+              height: `${size * (i % 2 ? 1 : 0.45)}px`,
+              backgroundColor: colors[i % colors.length],
+              borderRadius: i % 3 === 0 ? '50%' : '1px',
+            }}
           />
         );
       })}
@@ -192,11 +259,25 @@ interface FloatingWordProps {
 }
 
 export function FloatingWord({ children, className = '', style, delay = 0 }: FloatingWordProps) {
+  const ref = useRef<HTMLSpanElement>(null);
+
+  useLayoutEffect(() => {
+    if (!ref.current || window.matchMedia('(prefers-reduced-motion: reduce)').matches) return;
+    const tween = gsap.to(ref.current, {
+      y: -9,
+      duration: 3.4,
+      ease: 'sine.inOut',
+      repeat: -1,
+      yoyo: true,
+      delay,
+    });
+    return () => {
+      tween.kill();
+    };
+  }, [delay]);
+
   return (
-    <span
-      className={`animate-tt-float pointer-events-none select-none ${className}`}
-      style={{ animationDelay: `${delay}s`, ...style }}
-    >
+    <span ref={ref} className={`pointer-events-none select-none ${className}`} style={style}>
       {children}
     </span>
   );
@@ -211,32 +292,42 @@ export function AmbientShapes({
   isLight: boolean;
   elapsed: number;
 }) {
-  const drift = Math.min(40, elapsed * 1.4);
+  const ref = useRef<HTMLDivElement>(null);
+
+  const build = useCallback((timeline: gsap.core.Timeline) => {
+    timeline
+      .to('.ambient-a', { x: 40, y: 24, duration: 30, ease: 'none' }, 0)
+      .to('.ambient-b', { x: -32, y: -20, duration: 30, ease: 'none' }, 0)
+      .to('.ambient-ring', { rotate: 360, duration: 60, ease: 'none' }, 0);
+  }, []);
+
+  useFilmTimeline(ref, build, elapsed);
+
   return (
-    <div className="pointer-events-none absolute inset-0 overflow-hidden" aria-hidden="true">
+    <div ref={ref} className="pointer-events-none absolute inset-0 overflow-hidden" aria-hidden="true">
       <div
-        className="absolute -top-24 -left-20 h-64 w-64 rounded-full blur-3xl sm:h-96 sm:w-96"
+        className="ambient-a absolute -top-24 -left-20 h-64 w-64 rounded-full blur-3xl sm:h-96 sm:w-96"
         style={{
           backgroundColor: accent,
           opacity: isLight ? 0.14 : 0.16,
-          transform: `translate3d(${drift}px, ${drift * 0.6}px, 0)`,
         }}
       />
       <div
-        className="absolute -right-24 bottom-[-12%] h-72 w-72 rounded-full blur-3xl sm:h-[28rem] sm:w-[28rem]"
+        className="ambient-b absolute -right-24 bottom-[-12%] h-72 w-72 rounded-full blur-3xl sm:h-[28rem] sm:w-[28rem]"
         style={{
           backgroundColor: accent,
           opacity: isLight ? 0.1 : 0.12,
-          transform: `translate3d(${-drift * 0.8}px, ${-drift * 0.5}px, 0)`,
         }}
       />
       <div
-        className="animate-tt-spin-slow absolute top-[12%] right-[8%] hidden h-40 w-40 rounded-full border border-dashed sm:block"
+        className="ambient-ring absolute top-[12%] right-[8%] hidden h-40 w-40 rounded-full border border-dashed sm:block"
         style={{ borderColor: accent, opacity: isLight ? 0.22 : 0.18 }}
       />
     </div>
   );
 }
+
+const INTERSTITIAL_SEC = 1.45;
 
 export function ChapterInterstitial({
   code,
@@ -253,45 +344,47 @@ export function ChapterInterstitial({
   isLight: boolean;
   elapsed: number;
 }) {
-  const duration = 1.45;
-  if (elapsed >= duration) return null;
-  const t = Math.min(1, elapsed / duration);
-  const opacity = t < 0.55 ? 1 : Math.max(0, 1 - (t - 0.55) / 0.45);
-  const shift = -t * 46;
-  const scale = 1 + t * 0.08;
+  const ref = useRef<HTMLDivElement>(null);
+
+  const build = useCallback((timeline: gsap.core.Timeline) => {
+    timeline
+      .to('.ci-inner', { y: -46, scale: 1.08, duration: INTERSTITIAL_SEC, ease: 'none' }, 0)
+      .fromTo('.ci-bar', { width: 30 }, { width: 190, duration: INTERSTITIAL_SEC, ease: 'none' }, 0)
+      .to('.ci-fade', { autoAlpha: 0, duration: 0.65, ease: 'power1.in' }, 0.8);
+  }, []);
+
+  useFilmTimeline(ref, build, elapsed);
+
+  if (elapsed >= INTERSTITIAL_SEC) return null;
 
   return (
     <div
+      ref={ref}
       className="pointer-events-none fixed inset-0 z-20 flex items-center justify-center overflow-hidden"
-      style={{ backgroundColor: canvasColor, opacity }}
       aria-hidden="true"
     >
-      <div
-        className="absolute inset-0 opacity-40"
-        style={{
-          background: `radial-gradient(circle at 50% 50%, ${accent}33, transparent 62%)`,
-        }}
-      />
-      <div
-        className="relative flex flex-col items-center px-6 text-center"
-        style={{ transform: `translate3d(0, ${shift}px, 0) scale(${scale})` }}
-      >
-        <span
-          className="font-display text-[clamp(4.5rem,20vw,10rem)] leading-none font-bold tabular-nums"
-          style={{ color: accent }}
-        >
-          {code}
-        </span>
-        <span
-          className="font-display mt-2 max-w-[90vw] text-[clamp(1.1rem,4vw,2.2rem)] font-semibold tracking-[-0.02em] uppercase"
-          style={{ color: isLight ? '#12131A' : '#F8FAFF' }}
-        >
-          {title}
-        </span>
-        <span
-          className="mt-4 block h-1 rounded-full"
-          style={{ width: `${30 + t * 160}px`, backgroundColor: accent }}
+      <div className="ci-fade absolute inset-0 flex items-center justify-center" style={{ backgroundColor: canvasColor }}>
+        <div
+          className="absolute inset-0 opacity-40"
+          style={{
+            background: `radial-gradient(circle at 50% 50%, ${accent}33, transparent 62%)`,
+          }}
         />
+        <div className="ci-inner relative flex flex-col items-center px-6 text-center">
+          <span
+            className="font-display text-[clamp(4.5rem,20vw,10rem)] leading-none font-bold tabular-nums"
+            style={{ color: accent }}
+          >
+            {code}
+          </span>
+          <span
+            className="font-display mt-2 max-w-[90vw] text-[clamp(1.1rem,4vw,2.2rem)] font-semibold tracking-[-0.02em] uppercase"
+            style={{ color: isLight ? '#12131A' : '#F8FAFF' }}
+          >
+            {title}
+          </span>
+          <span className="ci-bar mt-4 block h-1 rounded-full" style={{ backgroundColor: accent }} />
+        </div>
       </div>
     </div>
   );

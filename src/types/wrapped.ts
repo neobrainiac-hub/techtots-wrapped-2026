@@ -76,6 +76,8 @@ export interface TimedScriptLine {
   /** Optional authentic speaker label when backed by a real recording */
   speaker?: string;
   text: string;
+  /** True when the offsets were measured from the narration audio rather than estimated */
+  isMeasured?: boolean;
 }
 
 export type FilmSceneKind =
@@ -120,6 +122,8 @@ export interface FilmScene {
   entryAccent?: 'drop' | 'riser' | 'hit' | 'award';
   /** Reference key for scene payload (e.g. programme slug, member id, award id) */
   refId?: string;
+  /** Extra visual time after the narration ends (seconds) */
+  outroSec?: number;
   /** Synchronized narrator script lines for this scene */
   scriptLines: TimedScriptLine[];
   /** Optional authentic interview / genuine event clip key in mediaManifest.ts */
@@ -166,6 +170,12 @@ export interface ProgrammeStory {
     border: string;
   };
   media: MediaSlot[];
+  /** Contributor acknowledged for this programme only */
+  contributor?: {
+    name: string;
+    designation: string;
+    media: MediaSlot;
+  };
 }
 
 export interface TeamMemberProfile {

@@ -1,4 +1,7 @@
+import { gsap } from 'gsap';
 import { Subtitles, Volume2, VolumeX, X } from 'lucide-react';
+import { useCallback, useRef } from 'react';
+import { useGsapEntrance } from '../hooks/useGsapEntrance';
 import { audioEngine } from '../lib/audioEngine';
 import type { DocumentaryMood } from '../types/wrapped';
 
@@ -7,6 +10,7 @@ interface AudioControlsProps {
   isSoundOn: boolean;
   musicVolume: number;
   showCaptions: boolean;
+  reducedMotion?: boolean;
   currentMood: DocumentaryMood;
   currentSceneId?: string;
   currentVoiceClipId?: string;
@@ -21,6 +25,7 @@ export function AudioControls({
   isSoundOn,
   musicVolume,
   showCaptions,
+  reducedMotion = false,
   currentMood,
   currentSceneId,
   currentVoiceClipId,
@@ -29,6 +34,40 @@ export function AudioControls({
   onVolumeChange,
   onToggleCaptions,
 }: AudioControlsProps) {
+  const panelRef = useRef<HTMLDivElement>(null);
+
+  // GSAP drop-in for the settings menu: the panel settles, its rows follow.
+  const buildEntrance = useCallback((timeline: gsap.core.Timeline, root: HTMLElement) => {
+    const rows = gsap.utils.toArray<HTMLElement>('[data-audio-row]', root);
+
+    timeline.fromTo(
+      root,
+      { autoAlpha: 0, y: -10, scale: 0.985 },
+      {
+        autoAlpha: 1,
+        y: 0,
+        scale: 1,
+        duration: 0.34,
+        ease: 'power2.out',
+        clearProps: 'transform,opacity,visibility',
+      }
+    );
+    timeline.fromTo(
+      rows,
+      { autoAlpha: 0, y: 8 },
+      {
+        autoAlpha: 1,
+        y: 0,
+        duration: 0.34,
+        stagger: 0.05,
+        clearProps: 'transform,opacity,visibility',
+      },
+      0.06
+    );
+  }, []);
+
+  useGsapEntrance(panelRef, buildEntrance, { reducedMotion, playKey: isOpen });
+
   if (!isOpen) return null;
 
   const volumePercent = Math.round(musicVolume * 100);
@@ -39,7 +78,8 @@ export function AudioControls({
       <div className="fixed inset-0 z-30" onClick={onClose} aria-hidden="true" />
 
       <div
-        className="animate-subtle-fade fixed top-[calc(4rem+env(safe-area-inset-top))] right-3 left-3 z-40 mt-1 max-h-[calc(100dvh-5.5rem)] overflow-y-auto border border-[#A9C4FF]/20 bg-[#050B1F]/96 p-4 shadow-2xl backdrop-blur-xl sm:right-8 sm:left-auto sm:w-[336px] sm:p-5 lg:right-10"
+        ref={panelRef}
+        className="fixed top-[calc(4rem+env(safe-area-inset-top))] right-3 left-3 z-40 mt-1 max-h-[calc(100dvh-5.5rem)] overflow-y-auto border border-[#A9C4FF]/20 bg-[#050B1F]/96 p-4 shadow-2xl backdrop-blur-xl sm:right-8 sm:left-auto sm:w-[336px] sm:p-5 lg:right-10"
         role="dialog"
         aria-label="Soundtrack & narration settings"
       >
@@ -59,7 +99,7 @@ export function AudioControls({
 
         <div className="mt-4 flex flex-col gap-5">
           {/* Soundtrack On / Off */}
-          <div className="flex items-center justify-between gap-4">
+          <div data-audio-row className="flex items-center justify-between gap-4">
             <div>
               <p className="text-sm font-medium text-[#F8FAFF]">
                 {status.scoreMode === 'custom' ? 'AI instrumental soundtrack' : 'Instrumental groove engine'}
@@ -95,7 +135,7 @@ export function AudioControls({
           </div>
 
           {/* Volume Slider */}
-          <div className="flex flex-col gap-2">
+          <div data-audio-row className="flex flex-col gap-2">
             <div className="flex items-center justify-between text-xs">
               <label htmlFor="tt-music-volume" className="text-[#A9C4FF]/80">
                 Master volume
@@ -115,7 +155,10 @@ export function AudioControls({
           </div>
 
           {/* Narration Captions Toggle */}
-          <div className="flex items-center justify-between gap-4 border-t border-[#A9C4FF]/12 pt-4">
+          <div
+            data-audio-row
+            className="flex items-center justify-between gap-4 border-t border-[#A9C4FF]/12 pt-4"
+          >
             <div className="flex items-center gap-2.5">
               <Subtitles className="h-4 w-4 text-[#A9C4FF]/75" strokeWidth={1.6} aria-hidden="true" />
               <span className="text-sm text-[#F8FAFF]">Narration captions</span>
@@ -135,7 +178,10 @@ export function AudioControls({
           </div>
 
           {/* Narrator & Music Mix Info */}
-          <div className="flex flex-col gap-1.5 border-t border-[#A9C4FF]/12 pt-3 text-xs text-[#A9C4FF]/65">
+          <div
+            data-audio-row
+            className="flex flex-col gap-1.5 border-t border-[#A9C4FF]/12 pt-3 text-xs text-[#A9C4FF]/65"
+          >
             <div className="flex items-center justify-between">
               <span>Narrator voice</span>
               <span className="text-[#A9C4FF]/90">{status.narratorVoiceName}</span>

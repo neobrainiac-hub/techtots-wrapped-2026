@@ -564,31 +564,3 @@ input[type="range"] {
   background: none;
 }
 
-/* Scene-level beat reveal driven by narration timing */
-.beat {
-  transition:
-    opacity 460ms var(--tt-ease-cinema),
-    transform 700ms var(--tt-ease-wrapped),
-    filter 600ms var(--tt-ease-cinema);
-  will-change: opacity, transform;
-}
-
-.beat-out {
-  opacity: 0;
-  filter: blur(6px);
-}
-
-@media (prefers-reduced-motion: reduce) {
-  .beat {
-    transition: opacity 200ms linear !important;
-    filter: none !important;
-  }
-  .beat-out {
-    opacity: 0;
-  }
-}
-
-.reduced-motion .beat {
-  transition: opacity 200ms linear !important;
-  filter: none !important;
-}
