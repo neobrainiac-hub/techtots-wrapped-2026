@@ -22,9 +22,8 @@ export const documentaryMedia: Record<string, string | null> = {
   'easter-boy-writing': '/assets/aistudio/h_5d03495d.jpeg',
   'easter-laptop-ai': '/assets/aistudio/WhatsApp_Image_2026-12-28_at_2.53.56_AM_22e2119f.jpeg',
 
-  // Easter Takeover contributor portrait. Set this to Darell's real photograph
-  // (e.g. '/assets/aistudio/darell.jpeg'); a labelled placeholder shows while it is null.
-  'easter-darell': null,
+  // Easter Takeover contributor portrait (Darell's own photograph, unaltered)
+  'easter-darell': '/assets/aistudio/darell_portrait.jpeg',
 
   // Chapter 02 — TechVerse 2.0 (August 2026 · 7 days)
   'techverse-lead': '/assets/aistudio/WhatsApp_Image_2026-12-28_at_2.53.57_AM_1ff4a813.jpeg',
