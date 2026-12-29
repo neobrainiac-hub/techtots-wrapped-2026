@@ -172,6 +172,7 @@ export default function App() {
         isSoundOn={isSoundOn}
         musicVolume={musicVolume}
         showCaptions={showCaptions}
+        reducedMotion={reducedMotion}
         currentMood={phase === 'premiere' ? 'opening' : currentScene.mood}
         currentSceneId={phase === 'premiere' ? undefined : currentScene.id}
         currentVoiceClipId={phase === 'premiere' ? undefined : currentScene.voiceClipId}
