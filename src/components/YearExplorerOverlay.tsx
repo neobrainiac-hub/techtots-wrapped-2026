@@ -112,7 +112,7 @@ export function YearExplorerOverlay({
               </h3>
               <span className="text-xs text-white/60">
                 {numbersSummary.totalProgrammes} major programmes · {numbersSummary.totalDays}{' '}
-                programme days · {numbersSummary.activeCoreTeam} active core team
+                programme days · {numbersSummary.activeCoreTeam} core contributors
               </span>
             </div>
             <div className="mt-5 grid grid-cols-2 gap-5 sm:grid-cols-4 sm:gap-6">

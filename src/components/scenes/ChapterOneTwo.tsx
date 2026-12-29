@@ -130,7 +130,7 @@ export function SnapshotScene({ content, scene, elapsedSec, isPaused, reducedMot
   const stats = [
     { value: content.numbersSummary.totalProgrammes, pad: 2, label: 'Programmes', note: 'April · August · December', at: t0 + l0Dur * 0.02, color: '#F8FAFF' },
     { value: content.numbersSummary.totalDays, pad: 0, label: 'Programme days', note: '4 + 7 + 4 in motion', at: t0 + l0Dur * 0.3, color: '#2F6BFF' },
-    { value: content.numbersSummary.activeCoreTeam, pad: 2, label: 'Core team', note: 'Martha · Temple · Trinity', at: t0 + l0Dur * 0.56, color: '#C9F26B' },
+    { value: content.numbersSummary.activeCoreTeam, pad: 2, label: 'Core contributors', note: 'Martha · Temple · Trinity', at: t0 + l0Dur * 0.56, color: '#C9F26B' },
   ];
   const photos = content.programmes.map((p) => p.media[0]).filter(Boolean);
   const marqueeWords = ['LEARNING', 'DISCOVERY', 'CREATIVITY', 'PLAY', 'EXPERIMENTATION', 'GROWTH'];
@@ -250,69 +250,6 @@ export function ProgrammeScene({ content, scene, elapsedSec, isPaused, reducedMo
       reducedMotion={reducedMotion}
       onInspectMedia={onInspectMedia}
     />
-  );
-}
-
-/**
- * Easter Takeover contributor acknowledgement — a clean typographic reveal
- * (no photograph available, so no generated face is used). Visual-only:
- * the music stays up while the name animates in.
- */
-export function ContributorAckScene({ scene, elapsedSec, reducedMotion }: SceneProps) {
-  const accent = scene.accentColor;
-  const ink = '#1A131C';
-  const letters = 'DARELL'.split('');
-  const nameAt = 0.35;
-  const labelAt = 1.05;
-  const lineAt = 1.85;
-
-  return (
-    <div className="relative mx-auto flex w-full max-w-4xl flex-col items-center px-2 text-center">
-      <AmbientShapes accent={accent} isLight elapsed={elapsedSec} />
-
-      <Beat at={0.2} elapsed={elapsedSec} reducedMotion={reducedMotion} from="up" className="relative z-10">
-        <p className="text-[11px] font-semibold tracking-[0.28em] uppercase sm:text-xs" style={{ color: accent }}>
-          Special Mention · Easter Takeover
-        </p>
-      </Beat>
-
-      <h2
-        className="font-display relative z-10 mt-1 flex text-[clamp(3rem,13vw,7rem)] leading-[0.9] font-semibold tracking-[-0.04em]"
-        style={{ color: ink }}
-        aria-label="Darell"
-      >
-        {letters.map((letter, idx) => {
-          const shown = reducedMotion || elapsedSec >= nameAt + idx * 0.07;
-          return (
-            <span
-              key={`${letter}-${idx}`}
-              className="inline-block transition-all duration-500 ease-out"
-              style={{
-                opacity: shown ? 1 : 0,
-                transform: shown ? 'translateY(0) rotate(0deg)' : 'translateY(34px) rotate(-6deg)',
-              }}
-            >
-              {letter}
-            </span>
-          );
-        })}
-      </h2>
-
-      <Beat at={labelAt} elapsed={elapsedSec} reducedMotion={reducedMotion} from="scale" className="relative z-10 mt-2">
-        <span
-          className="font-display inline-block -rotate-1 px-3 py-1.5 text-[clamp(0.8rem,2.6vw,1.1rem)] font-bold tracking-[0.12em] uppercase shadow-sm sm:px-4"
-          style={{ backgroundColor: accent, color: '#FFF9F2' }}
-        >
-          Easter Takeover Contributor
-        </span>
-      </Beat>
-
-      <Beat at={lineAt} elapsed={elapsedSec} reducedMotion={reducedMotion} from="up" className="relative z-10 mt-4 sm:mt-5">
-        <p className="font-display max-w-xl text-[clamp(1rem,3.2vw,1.6rem)] leading-snug font-medium" style={{ color: ink }}>
-          &ldquo;Every contribution has a place in the story of 2026.&rdquo;
-        </p>
-      </Beat>
-    </div>
   );
 }
 

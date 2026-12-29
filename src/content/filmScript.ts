@@ -138,22 +138,16 @@ const RAW_SCENES: RawFilmScene[] = [
     chapterTitle: 'Three Programmes. Three Stories.',
     sceneLabel: 'Special Mention · Darell',
     kind: 'c2-contributor',
-    durationSec: 6,
+    refId: 'easter',
+    durationSec: 14,
+    // Time for the Easter highlights to return once the narrator finishes.
+    outroSec: 1.8,
     surfaceTheme: 'light',
     canvasColor: '#FFF5EA',
     accentColor: '#E0432D',
     mood: 'easter',
-    entryAccent: 'drop',
-    // Visual-only acknowledgement (music continues, no narration clip):
-    // every contribution has a place in the story of 2026.
-    scriptLines: [
-      {
-        id: 's2-d1',
-        startOffsetSec: 0.5,
-        endOffsetSec: 5.4,
-        text: 'Every contribution has a place in the story of 2026.',
-      },
-    ],
+    // Spoken lines and their measured timings live in narrationScripts.ts.
+    scriptLines: [],
   },
   {
     id: 'scene-2-techverse',
@@ -740,11 +734,24 @@ const TARGET_RUNTIME_SEC = 239.8;
 const BASE_TAIL_SEC = 1.3;
 const MIN_TAIL_SEC = 0.45;
 
-function distributeLines(sceneId: string, speechDurationSec: number) {
+function distributeLines(
+  sceneId: string,
+  speechDurationSec: number,
+  speed: number
+): FilmScene['scriptLines'] {
   const sources = narrationLinesByScene[sceneId] ?? [];
   // Scenes without a narration clip (e.g. a visual-only acknowledgement) have
   // no captions and leave the music unducked.
   if (!sources.length) return [];
+  if (sources.every((l) => l.clipStartSec !== undefined && l.clipEndSec !== undefined)) {
+    return sources.map((l) => ({
+      id: l.id,
+      text: l.text,
+      startOffsetSec: l.clipStartSec! / speed,
+      endOffsetSec: l.clipEndSec! / speed,
+      isMeasured: true,
+    }));
+  }
   const lines = sources;
   const gap = lines.length > 1 ? 0.08 : 0;
   const weights = lines.map((l) => Math.max(12, l.text.length) + 8);
@@ -780,16 +787,16 @@ function compileTimeline(rawScenes: RawFilmScene[]): {
     );
     const rawDurationSec = durations[scene.id] ?? fallbackSpeech;
     const speed = speeds[scene.id] ?? 1;
-    return { scene, speechDurationSec: rawDurationSec / speed };
+    return { scene, speed, speechDurationSec: rawDurationSec / speed, outroSec: scene.outroSec ?? 0 };
   });
 
-  const speechTotal = prepared.reduce((acc, p) => acc + p.speechDurationSec, 0);
+  const speechTotal = prepared.reduce((acc, p) => acc + p.speechDurationSec + p.outroSec, 0);
   let tailSec = BASE_TAIL_SEC;
   if (speechTotal + tailSec * prepared.length > TARGET_RUNTIME_SEC) {
     tailSec = Math.max(MIN_TAIL_SEC, (TARGET_RUNTIME_SEC - speechTotal) / prepared.length);
   }
 
-  const durationsSec = prepared.map((p) => p.speechDurationSec + tailSec);
+  const durationsSec = prepared.map((p) => p.speechDurationSec + p.outroSec + tailSec);
   const baseTotal = durationsSec.reduce((acc, d) => acc + d, 0);
   // Let the closing frame breathe with music until the exact 4-minute finish.
   durationsSec[durationsSec.length - 1] += Math.max(0, TARGET_RUNTIME_SEC - baseTotal);
@@ -805,7 +812,7 @@ function compileTimeline(rawScenes: RawFilmScene[]): {
       durationSec,
       startSec,
       endSec,
-      scriptLines: distributeLines(p.scene.id, p.speechDurationSec),
+      scriptLines: distributeLines(p.scene.id, p.speechDurationSec, p.speed),
     };
   });
 
@@ -957,6 +964,21 @@ export const filmContent: FilmExperienceContent = {
           objectPosition: 'center',
         },
       ],
+      contributor: {
+        name: 'Darell',
+        designation: 'Easter Takeover Contributor',
+        media: {
+          id: 'easter-darell',
+          label: "Darell's photograph",
+          aspect: '4/5',
+          kind: 'image',
+          src: documentaryMedia['easter-darell'],
+          alt: 'Portrait of Darell, Easter Takeover contributor',
+          caption: 'Darell · Easter Takeover',
+          objectPosition: 'top',
+          missingNote: 'Photo to be added',
+        },
+      },
     },
     {
       slug: 'techverse',
@@ -1074,7 +1096,7 @@ export const filmContent: FilmExperienceContent = {
     openingRevealHeadline: 'THREE PEOPLE. ONE VISION.',
     collectiveHeadline: 'THREE PEOPLE. ONE VISION. A YEAR OF IMPACT.',
     collectiveBody:
-      'A small core team helped carry the TechTots vision through a year of learning, experimentation, creativity and growth.',
+      'Three core contributors helped carry the TechTots vision through a year of learning, experimentation, creativity and growth.',
     collectiveClosingLine: 'The team was small. The commitment was anything but.',
     members: [
       {
@@ -1110,7 +1132,7 @@ export const filmContent: FilmExperienceContent = {
         id: 'member-temple',
         index: '02',
         name: 'Temple',
-        roleLabel: 'Core Team · Educator & Programme Contributor',
+        roleLabel: 'Core Contributor · Educator & Programme Contributor',
         identityLine: 'PLANNING. TEACHING. EXECUTION.',
         narrative:
           'Recognised for planning, teaching and facilitation, programme organisation, and supporting successful programme delivery across all three programmes.',
@@ -1139,7 +1161,7 @@ export const filmContent: FilmExperienceContent = {
         id: 'member-trinity',
         index: '03',
         name: 'Trinity',
-        roleLabel: 'Core Team · Educator & Programme Contributor',
+        roleLabel: 'Core Contributor · Educator & Programme Contributor',
         identityLine: 'PLANNING. TEACHING. EXECUTION.',
         narrative:
           'Recognised for planning, teaching and facilitation, programme organisation, and supporting successful programme delivery across all three programmes.',

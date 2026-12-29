@@ -78,7 +78,7 @@ export default function App() {
           isSoundOn={isSoundOn}
           reducedMotion={reducedMotion}
           sparkFacts={[
-            '3 programmes · 15 days · 3 core team',
+            '3 programmes · 15 days · 3 core contributors',
             '20 · 30 · 6 participants across 2026',
             '65+ community reach',
             'Frostforge: Build with AI · Dec 16–19',

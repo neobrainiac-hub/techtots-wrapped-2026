@@ -333,8 +333,8 @@ export function PeopleOpeningScene({ content, scene, elapsedSec, reducedMotion }
       </Beat>
 
       <Beat at={t0 + dur * 0.45} elapsed={elapsedSec} reducedMotion={reducedMotion} from="slam" className="mt-4 sm:mt-6">
-        <p className="font-display text-[clamp(1.9rem,6.5vw,4rem)] leading-[0.96] font-semibold tracking-[-0.03em] text-[#A9C4FF]">
-          A CORE TEAM OF THREE.
+        <p className="text-balance font-display text-[clamp(1.9rem,6.5vw,4rem)] leading-[0.96] font-semibold tracking-[-0.03em] text-[#A9C4FF]">
+          CORE CONTRIBUTORS IN 2026
         </p>
       </Beat>
 
@@ -475,7 +475,7 @@ function MarthaReveal({
       <div className="relative z-10 lg:col-span-7">
         <Beat at={t0} elapsed={elapsedSec} reducedMotion={reducedMotion} from="right">
           <p className="text-[11px] font-semibold tracking-[0.18em] uppercase sm:text-xs" style={{ color: accent }}>
-            CORE TEAM 01 · CONTENT LEAD · DESIGN · CREATIVE DIRECTION
+            CORE CONTRIBUTOR 01 · CONTENT LEAD · DESIGN · CREATIVE DIRECTION
           </p>
           <h2 className="font-display mt-1 text-[clamp(2.6rem,9vw,5.4rem)] leading-[0.9] font-semibold tracking-[-0.04em] text-[#F8FAFF]">
             MARTHA
@@ -527,7 +527,7 @@ function TempleReveal({
       <div className="relative z-10 order-2 lg:order-1 lg:col-span-7">
         <Beat at={t0} elapsed={elapsedSec} reducedMotion={reducedMotion} from="left">
           <p className="text-[11px] font-semibold tracking-[0.18em] uppercase sm:text-xs" style={{ color: accent }}>
-            CORE TEAM 02 · EDUCATOR &amp; PROGRAMME CONTRIBUTOR
+            CORE CONTRIBUTOR 02 · EDUCATOR &amp; PROGRAMME CONTRIBUTOR
           </p>
           <h2 className="font-display mt-1 text-[clamp(2.6rem,9vw,5.4rem)] leading-[0.9] font-semibold tracking-[-0.04em] text-[#F8FAFF]">
             TEMPLE
@@ -643,7 +643,7 @@ function TrinityReveal({
       <div className="relative z-10 lg:col-span-7">
         <Beat at={t0} elapsed={elapsedSec} reducedMotion={reducedMotion} from="right">
           <p className="text-[11px] font-semibold tracking-[0.18em] uppercase sm:text-xs" style={{ color: accent }}>
-            CORE TEAM 03 · EDUCATOR &amp; PROGRAMME CONTRIBUTOR
+            CORE CONTRIBUTOR 03 · EDUCATOR &amp; PROGRAMME CONTRIBUTOR
           </p>
           <h2
             className="font-display mt-1 flex text-[clamp(2.6rem,9vw,5.4rem)] leading-[0.9] font-semibold tracking-[-0.04em] text-[#F8FAFF]"
