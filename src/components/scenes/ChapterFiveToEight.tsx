@@ -728,7 +728,10 @@ export function ClosingFinaleScene({
 
       <Beat at={signOffAt} elapsed={elapsedSec} reducedMotion={reducedMotion} from="slam" className="relative z-10 mt-3 sm:mt-5">
         <p className="font-display text-sm font-semibold tracking-[0.28em] text-[#F8FAFF] uppercase sm:text-base">
-          {content.brand.organisationName.toUpperCase()}
+          {content.brand.organisationName.toUpperCase()} {content.brand.filmTitle.toUpperCase()}
+        </p>
+        <p className="font-display mt-1.5 text-[clamp(0.85rem,2.6vw,1.15rem)] font-semibold tracking-[0.14em] text-[#F8FAFF]/90 uppercase">
+          {content.expansion.thankYouLine}
         </p>
         <p className="font-display mt-1 text-[clamp(1.8rem,6.4vw,3.8rem)] leading-[0.95] font-semibold tracking-[-0.02em] text-[#2F6BFF] uppercase">
           {content.expansion.finaleSignOff}

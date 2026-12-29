@@ -132,6 +132,30 @@ const RAW_SCENES: RawFilmScene[] = [
     ],
   },
   {
+    id: 'scene-2-darell',
+    chapterId: 'chapter-2-programmes',
+    chapterNumber: '02',
+    chapterTitle: 'Three Programmes. Three Stories.',
+    sceneLabel: 'Special Mention · Darell',
+    kind: 'c2-contributor',
+    durationSec: 6,
+    surfaceTheme: 'light',
+    canvasColor: '#FFF5EA',
+    accentColor: '#E0432D',
+    mood: 'easter',
+    entryAccent: 'drop',
+    // Visual-only acknowledgement (music continues, no narration clip):
+    // every contribution has a place in the story of 2026.
+    scriptLines: [
+      {
+        id: 's2-d1',
+        startOffsetSec: 0.5,
+        endOffsetSec: 5.4,
+        text: 'Every contribution has a place in the story of 2026.',
+      },
+    ],
+  },
+  {
     id: 'scene-2-techverse',
     chapterId: 'chapter-2-programmes',
     chapterNumber: '02',
@@ -718,7 +742,10 @@ const MIN_TAIL_SEC = 0.45;
 
 function distributeLines(sceneId: string, speechDurationSec: number) {
   const sources = narrationLinesByScene[sceneId] ?? [];
-  const lines = sources.length ? sources : [{ id: `${sceneId}-line`, text: '' }];
+  // Scenes without a narration clip (e.g. a visual-only acknowledgement) have
+  // no captions and leave the music unducked.
+  if (!sources.length) return [];
+  const lines = sources;
   const gap = lines.length > 1 ? 0.08 : 0;
   const weights = lines.map((l) => Math.max(12, l.text.length) + 8);
   const totalWeight = weights.reduce((acc, w) => acc + w, 0);
@@ -1265,6 +1292,7 @@ export const filmContent: FilmExperienceContent = {
     closingTwo: '2027 IS ABOUT EXPANDING THE IMPACT.',
     finaleLineOne: '2026 WAS THE FOUNDATION.',
     finaleLineTwo: '2027 IS THE EXPANSION.',
+    thankYouLine: 'THANK YOU FOR BEING PART OF THE STORY.',
     finaleSignOff: 'SEE YOU IN 2027.',
   },
   scenes: timeline.scenes,

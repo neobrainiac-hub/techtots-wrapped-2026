@@ -8,6 +8,7 @@ import { NarrationCaption } from './NarrationCaption';
 import { ChapterInterstitial } from './scenes/StagePrimitives';
 import type { SceneProps } from './scenes/SceneProps';
 import {
+  ContributorAckScene,
   IdeaOpeningScene,
   ProgrammeScene,
   SnapshotScene,
@@ -102,6 +103,7 @@ export function CinemaSceneStage({
         {scene.kind === 'c1-idea' && <IdeaOpeningScene {...sceneProps} />}
         {scene.kind === 'c1-snapshot' && <SnapshotScene {...sceneProps} />}
         {scene.kind === 'c2-programme' && <ProgrammeScene {...sceneProps} />}
+        {scene.kind === 'c2-contributor' && <ContributorAckScene {...sceneProps} />}
         {scene.kind === 'c3-stat-single' && <StatSingleScene {...sceneProps} />}
         {scene.kind === 'c3-stat-days' && <StatDaysScene {...sceneProps} />}
         {scene.kind === 'c3-stat-split' && <StatSplitScene {...sceneProps} />}
