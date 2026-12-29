@@ -1,3 +1,5 @@
+import { gsap } from 'gsap';
+import { useLayoutEffect, useRef } from 'react';
 import type { SurfaceTheme } from '../types/wrapped';
 
 interface NarrationCaptionProps {
@@ -15,23 +17,33 @@ export function NarrationCaption({
   theme = 'dark',
   className = '',
 }: NarrationCaptionProps) {
+  const ref = useRef<HTMLDivElement>(null);
+  const hasLine = Boolean(text && text.trim().length > 0);
+  const isFirstRun = useRef(true);
+
+  useLayoutEffect(() => {
+    const element = ref.current;
+    if (!element) return;
+    gsap.to(element, {
+      autoAlpha: hasLine ? 1 : 0,
+      y: hasLine ? 0 : 6,
+      duration: isFirstRun.current ? 0 : 0.46,
+      ease: 'power3.out',
+    });
+    isFirstRun.current = false;
+  }, [hasLine]);
+
   if (!visible) return null;
 
-  const hasLine = Boolean(text && text.trim().length > 0);
   const isLight = theme === 'light';
 
   return (
     <div
+      ref={ref}
       className={`pointer-events-none mx-auto flex min-h-[2.75rem] w-full max-w-3xl flex-col items-center justify-center px-2 text-center sm:min-h-[3.25rem] sm:px-4 ${className}`}
       role="status"
       aria-live="polite"
       aria-label="Documentary narration caption"
-      style={{
-        opacity: hasLine ? 1 : 0,
-        transform: hasLine ? 'translate3d(0, 0, 0)' : 'translate3d(0, 6px, 0)',
-        transition:
-          'opacity 460ms cubic-bezier(0.22, 1, 0.36, 1), transform 460ms cubic-bezier(0.22, 1, 0.36, 1)',
-      }}
     >
       <div
         className={`max-w-2xl px-3 py-1.5 text-balance sm:px-4 sm:py-2 ${

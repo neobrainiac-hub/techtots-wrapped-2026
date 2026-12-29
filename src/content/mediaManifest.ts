@@ -104,7 +104,7 @@ export const documentaryAudio: AudioManifest = {
   /** Measured raw duration of each stored narration MP3 (seconds) */
   sceneNarrationDurationsSec: {
     'scene-1-idea': 10.32,
-    'scene-1-snapshot': 6.71,
+    'scene-1-snapshot': 7.89,
     'scene-2-easter': 12.04,
     'scene-2-darell': 11.56,
     'scene-2-techverse': 11.55,
@@ -114,7 +114,7 @@ export const documentaryAudio: AudioManifest = {
     'scene-3-split': 8.75,
     'scene-3-community': 5.54,
     'scene-3-certificates': 6.66,
-    'scene-4-opening': 4.62,
+    'scene-4-opening': 4.5,
     'scene-4-martha': 15.49,
     'scene-4-temple': 14.97,
     'scene-4-trinity': 13.53,

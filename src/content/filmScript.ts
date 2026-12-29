@@ -81,7 +81,7 @@ const RAW_SCENES: RawFilmScene[] = [
         id: 's1-5',
         startOffsetSec: 0.6,
         endOffsetSec: 5.4,
-        text: 'Three major programmes. Fifteen programme days. Three active core team members.',
+        text: 'Three major programmes. Fifteen programme days. Three core contributors in 2026.',
       },
       {
         id: 's1-6',
@@ -363,7 +363,7 @@ const RAW_SCENES: RawFilmScene[] = [
         id: 's4-2',
         startOffsetSec: 6.0,
         endOffsetSec: 10.4,
-        text: 'And behind the TechTots experiences of 2026 was a core team of three.',
+        text: 'And behind the TechTots experiences of 2026 were three core contributors.',
       },
     ],
   },

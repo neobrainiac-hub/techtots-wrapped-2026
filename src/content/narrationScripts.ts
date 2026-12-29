@@ -18,8 +18,18 @@ export const narrationLinesByScene: Record<string, NarrationLineSource[]> = {
     { id: 's1-3', text: 'This is TechTots Wrapped 2026.' },
   ],
   'scene-1-snapshot': [
-    { id: 's1-4', text: 'Three programmes. Fifteen days. Three people in the core team.' },
-    { id: 's1-5', text: 'And countless moments of learning and discovery.' },
+    {
+      id: 's1-4',
+      text: 'Three programmes. Fifteen days. Three core contributors in 2026.',
+      clipStartSec: 0,
+      clipEndSec: 4.98,
+    },
+    {
+      id: 's1-5',
+      text: 'And countless moments of learning and discovery.',
+      clipStartSec: 5.44,
+      clipEndSec: 7.56,
+    },
   ],
   'scene-2-easter': [
     { id: 's2-e1', text: 'April. Easter Takeover. Four days of play, creation, and discovery.' },
@@ -90,7 +100,7 @@ export const narrationLinesByScene: Record<string, NarrationLineSource[]> = {
     { id: 's3-7', text: 'and certificates awarded across all three programmes.' },
   ],
   'scene-4-opening': [
-    { id: 's4-1', text: 'And behind the TechTots experiences of 2026 was a core team of three.' },
+    { id: 's4-1', text: 'And behind the TechTots experiences of 2026 were three core contributors.' },
   ],
   'scene-4-martha': [
     {
