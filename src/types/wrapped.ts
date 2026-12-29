@@ -82,6 +82,7 @@ export type FilmSceneKind =
   | 'c1-idea'
   | 'c1-snapshot'
   | 'c2-programme'
+  | 'c2-contributor'
   | 'c3-stat-single'
   | 'c3-stat-days'
   | 'c3-stat-split'
@@ -277,6 +278,7 @@ export interface FilmExperienceContent {
     closingTwo: string;
     finaleLineOne: string;
     finaleLineTwo: string;
+    thankYouLine: string;
     finaleSignOff: string;
   };
   scenes: FilmScene[];
